@@ -1,64 +1,72 @@
-# PLACEHOLDER:
-# Simulates emergency vehicle detection until a
-# custom-trained YOLO model is available.
-#
-# The real version will use a fine-tuned YOLO model
-# to detect ambulance, fire truck, and police vehicle.
+from ultralytics import YOLO
+import os
 
-CONFIDENCE_THRESHOLD = 0.5
+MODEL_PATH = "models/emergency_model.pt"
 
-simulated_trigger = {
-    "active": False,
-    "vehicle_type": None,
-    "approach": None
+# Lower threshold temporarily to test detection
+CONFIDENCE_THRESHOLD = 0.50
+
+EMERGENCY_CLASSES = {
+    "ambulance",
+    "fire_truck",
+    "firetruck",
+    "police"
 }
 
+if not os.path.exists(MODEL_PATH):
+    raise FileNotFoundError(f"Emergency model not found: {MODEL_PATH}")
 
-def trigger_simulated_emergency(vehicle_type, approach):
-    """
-    Simulate an emergency vehicle detection.
+model = YOLO(MODEL_PATH)
 
-    Example:
-        trigger_simulated_emergency(
-            "ambulance",
-            "Approach B"
+print("[EMERGENCY MODEL LOADED]")
+print("[MODEL CLASSES]", model.names)
+
+
+def detect_emergency_vehicle(frame=None, approach=None):
+
+    if frame is None:
+        return None
+
+    results = model(
+        frame,
+        imgsz=640,
+        conf=CONFIDENCE_THRESHOLD,
+        verbose=False
+    )[0]
+
+    best_detection = None
+
+    for box in results.boxes:
+
+        class_id = int(box.cls[0])
+        class_name = str(model.names[class_id]).strip().lower()
+        class_name = class_name.replace(" ", "_")
+
+        confidence = float(box.conf[0])
+
+        print(
+            f"[EMERGENCY TEST] Class: {class_name}, "
+            f"Confidence: {confidence:.2f}, "
+            f"Approach: {approach}"
         )
-    """
 
-    simulated_trigger["active"] = True
-    simulated_trigger["vehicle_type"] = vehicle_type
-    simulated_trigger["approach"] = approach
+        if class_name in EMERGENCY_CLASSES:
 
+            if (
+                best_detection is None
+                or confidence > best_detection["confidence"]
+            ):
 
-def clear_simulated_emergency():
-    """Clear the simulated emergency detection."""
+                x1, y1, x2, y2 = map(
+                    int,
+                    box.xyxy[0].tolist()
+                )
 
-    simulated_trigger["active"] = False
-    simulated_trigger["vehicle_type"] = None
-    simulated_trigger["approach"] = None
+                best_detection = {
+                    "vehicle_type": class_name,
+                    "approach": approach,
+                    "confidence": confidence,
+                    "box": [x1, y1, x2, y2]
+                }
 
-
-def detect_emergency_vehicle(frame=None):
-    """
-    Return emergency vehicle information if one is detected.
-
-    Currently uses the simulated trigger.
-
-    Returns:
-        {
-            "vehicle_type": str,
-            "approach": str,
-            "confidence": float
-        }
-
-        or None if no emergency vehicle is detected.
-    """
-
-    if simulated_trigger["active"]:
-        return {
-            "vehicle_type": simulated_trigger["vehicle_type"],
-            "approach": simulated_trigger["approach"],
-            "confidence": 0.95
-        }
-
-    return None
+    return best_detection

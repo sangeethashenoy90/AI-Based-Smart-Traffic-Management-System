@@ -22,7 +22,11 @@ def detect_vehicles(frame):
         - bounding box
     """
 
-    results = model(frame, verbose=False)[0]
+    results = model(
+    frame,
+    imgsz=320,
+    verbose=False
+    )[0]
 
     detections = []
 

@@ -50,3 +50,20 @@ def count_by_approach_and_type(detections, frame_width):
         )
 
     return counts
+
+def count_vehicle_types(detections):
+    """
+    Counts vehicles by type for a single road's frame.
+    No left/right split needed — every detection in this frame
+    already belongs to one road.
+    Returns: {"car": 2, "bus": 1, ...}
+    """
+    counts = {}
+
+    for det in detections:
+        vehicle_type = det["class"]
+        counts[vehicle_type] = (
+            counts.get(vehicle_type, 0) + 1
+        )
+
+    return counts

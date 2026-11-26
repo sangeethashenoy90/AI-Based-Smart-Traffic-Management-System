@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Reports - TrafficVision AI</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
+</head>
+
+<body class="trafficvision-page">
+
+<header class="main-header">
+
+    <div class="header-brand">
+
+        <div class="brand-icon">🚦</div>
+
+        <div>
+            <h1>TRAFFICVISION <span>AI</span></h1>
+            <p>TRAFFIC REPORTS & ANALYTICS</p>
+        </div>
+
+    </div>
+
+    <button id="theme-toggle"
+            class="theme-toggle"
+            type="button">
+        ☀️ Light Mode
+    </button>
+
+    <div class="header-status">
+        <span class="status-badge online">
+            <span class="status-dot"></span>
+            SYSTEM ONLINE
+        </span>
+    </div>
+
+</header>
+
+
+<nav class="dashboard-nav">
+
+    <a href="/" class="nav-item">
+        <span>◈</span> Dashboard
+    </a>
+
+    <a href="/signal-status" class="nav-item">
+        <span>🚦</span> Signal Status
+    </a>
+
+    <a href="/alerts" class="nav-item">
+        <span>⚠</span> Alerts
+    </a>
+
+    <a href="/reports" class="nav-item active">
+        <span>▣</span> Reports
+    </a>
+
+</nav>
+
+
+<main class="dashboard report-page">
+
+
+    <!-- REPORT FILTERS -->
+
+    <section class="dashboard-section">
+
+        <div class="section-heading">
+
+            <div>
+                <div class="section-kicker">
+                    HISTORICAL DATA
+                </div>
+
+                <h2>Traffic Reports</h2>
+            </div>
+
+        </div>
+
+
+        <div class="report-controls">
+
+            <select id="report-type" class="report-select">
+
+                <option value="daily">Daily Report</option>
+
+                <option value="weekly">Weekly Report</option>
+
+                <option value="monthly">Monthly Report</option>
+
+                <option value="custom">Custom Date Range</option>
+
+            </select>
+
+
+            <div id="custom-date-controls"
+                 class="custom-date-controls"
+                 style="display:none;">
+
+                <input type="date" id="start-date">
+
+                <input type="date" id="end-date">
+
+            </div>
+
+
+            <button class="report-button"
+                    onclick="loadReport()">
+
+                Load Report
+
+            </button>
+
+
+            <button class="report-button secondary"
+                    id="export-button"
+                    onclick="exportReportCsv()"
+                    disabled>
+
+                ⬇ Export CSV
+
+            </button>
+
+
+            <button class="report-button secondary"
+                    onclick="window.print()">
+
+                🖨 Print / Save PDF
+
+            </button>
+
+        </div>
+
+    </section>
+
+
+
+    <!-- REPORT PERIOD -->
+
+    <section class="dashboard-section">
+
+        <div class="report-period" id="report-summary">
+
+            <strong>Loading report...</strong>
+
+        </div>
+
+
+        <!-- SUMMARY CARDS -->
+
+        <div class="stats-grid">
+
+
+            <div class="stat-card stat-vehicles">
+
+                <div class="stat-icon">🚗</div>
+
+                <div class="stat-content">
+
+                    <div class="stat-label">
+                        TOTAL VEHICLES
+                    </div>
+
+                    <div class="stat-value" id="kpi-total">
+                        --
+                    </div>
+
+                    <div class="stat-description">
+                        VEHICLES DETECTED
+                    </div>
+
+                </div>
+
+            </div>
+
+
+
+            <div class="stat-card stat-signal">
+
+                <div class="stat-icon">📊</div>
+
+                <div class="stat-content">
+
+                    <div class="stat-label">
+                        MOST COMMON TYPE
+                    </div>
+
+                    <div class="stat-value" id="kpi-top-type">
+                        --
+                    </div>
+
+                    <div class="stat-description">
+                        HIGHEST VEHICLE COUNT
+                    </div>
+
+                </div>
+
+            </div>
+
+
+
+            <div class="stat-card stat-emergency">
+
+                <div class="stat-icon">🚨</div>
+
+                <div class="stat-content">
+
+                    <div class="stat-label">
+                        EMERGENCY EVENTS
+                    </div>
+
+                    <div class="stat-value" id="kpi-emergency">
+                        --
+                    </div>
+
+                    <div class="stat-description">
+                        DETECTIONS RECORDED
+                    </div>
+
+                </div>
+
+            </div>
+
+
+
+            <div class="stat-card stat-density">
+
+                <div class="stat-icon">🚦</div>
+
+                <div class="stat-content">
+
+                    <div class="stat-label">
+                        CONGESTION ALERTS
+                    </div>
+
+                    <div class="stat-value" id="kpi-congestion">
+                        --
+                    </div>
+
+                    <div class="stat-description">
+                        ALERTS RECORDED
+                    </div>
+
+                </div>
+
+            </div>
+
+
+        </div>
+
+    </section>
+
+
+
+    <!-- VEHICLE ANALYTICS -->
+
+    <section class="dashboard-section">
+
+        <div class="section-heading">
+
+            <div>
+                <div class="section-kicker">
+                    ANALYTICS
+                </div>
+
+                <h2>Vehicle Analytics</h2>
+            </div>
+
+        </div>
+
+
+        <div class="reports-charts-grid">
+
+            <div class="chart-panel">
+
+                <h3>VEHICLE CLASSIFICATION</h3>
+
+                <div class="chart-canvas-wrap">
+
+                    <canvas id="vehicleChart"></canvas>
+
+                    <div class="chart-empty"
+                         id="vehicle-empty">
+
+                        No vehicle data available.
+
+                    </div>
+
+                </div>
+
+            </div>
+
+
+            <div class="chart-panel">
+
+                <h3>TRAFFIC DENSITY DISTRIBUTION</h3>
+
+                <div class="chart-canvas-wrap">
+
+                    <canvas id="densityChart"></canvas>
+
+                    <div class="chart-empty"
+                         id="density-empty">
+
+                        No density data available.
+
+                    </div>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </section>
+
+
+
+    <!-- ROAD COMPARISON -->
+
+    <section class="dashboard-section">
+
+        <div class="section-heading">
+
+            <div>
+                <div class="section-kicker">
+                    ROAD ANALYSIS
+                </div>
+
+                <h2>Approach Comparison</h2>
+            </div>
+
+        </div>
+
+
+        <div class="chart-panel">
+
+            <h3>VEHICLES BY APPROACH</h3>
+
+            <div class="chart-canvas-wrap">
+
+                <canvas id="approachChart"></canvas>
+
+                <div class="chart-empty"
+                     id="approach-empty">
+
+                    No approach data available.
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </section>
+
+
+
+    <!-- EMERGENCY ANALYTICS -->
+
+    <section class="dashboard-section">
+
+        <div class="section-heading">
+
+            <div>
+                <div class="section-kicker">
+                    PRIORITY MONITORING
+                </div>
+
+                <h2>Emergency Vehicle Analytics</h2>
+            </div>
+
+        </div>
+
+
+        <div class="chart-panel">
+
+            <h3>EMERGENCY VEHICLES DETECTED</h3>
+
+            <div class="chart-canvas-wrap">
+
+                <canvas id="emergencyChart"></canvas>
+
+                <div class="chart-empty"
+                     id="emergency-empty">
+
+                    No emergency detections available.
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </section>
+
+
+
+    <!-- DETAILED DATA -->
+
+    <section class="dashboard-section">
+
+        <div class="section-heading">
+
+            <div>
+                <div class="section-kicker">
+                    REPORT DETAILS
+                </div>
+
+                <h2>Traffic Statistics</h2>
+            </div>
+
+        </div>
+
+
+        <div class="report-table-wrapper">
+
+            <table class="report-table">
+
+                <thead>
+
+                    <tr>
+                        <th>Vehicle Type</th>
+                        <th>Total Count</th>
+                    </tr>
+
+                </thead>
+
+                <tbody id="vehicle-table-body">
+
+                    <tr>
+                        <td colspan="2">
+                            Loading...
+                        </td>
+                    </tr>
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+    </section>
+
+
+</main>
+
+
+<script src="{{ url_for('static', filename='js/reports.js') }}"></script>
+
+<script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+
+</body>
+</html>

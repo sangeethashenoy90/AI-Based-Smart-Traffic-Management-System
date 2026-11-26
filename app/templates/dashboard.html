@@ -1,0 +1,1583 @@
+<!DOCTYPE html>
+
+<html lang="en">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0"
+>
+
+<title>TrafficVision AI - Smart Traffic Control</title>
+
+<link
+    rel="stylesheet"
+    href="{{ url_for('static', filename='css/style.css') }}"
+>
+
+</head>
+
+<body class="trafficvision-page">
+
+<!-- =========================================================
+     EMERGENCY POPUP
+     ========================================================= -->
+
+<div
+    id="emergency-popup"
+    class="emergency-popup hidden"
+>
+
+<div class="emergency-popup-content">
+
+    <div class="emergency-icon">
+        🚨
+    </div>
+
+    <div class="emergency-popup-title">
+        EMERGENCY DETECTED
+    </div>
+
+    <div class="emergency-popup-subtitle">
+        TRAFFICVISION AI
+    </div>
+
+    <div class="emergency-popup-info">
+
+        <p id="emergency-popup-text"></p>
+
+        <div class="priority-badge">
+            ⚡ PRIORITY MODE ACTIVATED
+        </div>
+
+    </div>
+
+    <button
+        class="emergency-dismiss"
+        onclick="dismissEmergencyPopup()"
+    >
+        ACKNOWLEDGE
+    </button>
+
+</div>
+
+</div>
+
+<!-- =========================================================
+     HEADER
+     ========================================================= -->
+
+<header class="main-header">
+
+<div class="header-brand">
+
+    <div class="brand-icon">
+        🚦
+    </div>
+
+    <div>
+
+        <h1>
+            TRAFFICVISION <span>AI</span>
+        </h1>
+
+        <p>
+            SMART TRAFFIC MANAGEMENT & EMERGENCY PRIORITY SYSTEM
+        </p>
+
+    </div>
+
+</div>
+
+<button id="theme-toggle" class="theme-toggle" type="button">
+    ☀️ Light Mode
+</button>
+
+<div class="header-status">
+
+    <span class="status-badge online">
+        <span class="status-dot"></span>
+        SYSTEM ONLINE
+    </span>
+
+    <span class="status-badge">
+        📡 4 ROAD CAMERAS
+    </span>
+
+    <span class="status-badge emergency">
+        🚨 EMERGENCY MONITORING
+    </span>
+
+</div>
+
+</header>
+
+<!-- =========================================================
+     NAVIGATION
+     ========================================================= -->
+
+<nav class="dashboard-nav">
+
+<a
+    href="/"
+    class="nav-item active"
+>
+    <span>◈</span>
+    Dashboard
+</a>
+
+<a
+    href="/signal-status"
+    class="nav-item"
+>
+    <span>🚦</span>
+    Signal Status
+</a>
+
+<a
+    href="/alerts"
+    class="nav-item"
+>
+    <span>⚠</span>
+    Alerts
+</a>
+
+<a
+    href="/reports"
+    class="nav-item"
+>
+    <span>▣</span>
+    Reports
+</a>
+
+</nav>
+
+<main class="dashboard">
+
+<!-- =========================================================
+     QUICK OVERVIEW
+     ========================================================= -->
+
+<section class="dashboard-section">
+
+<div class="section-heading">
+
+    <div>
+
+        <div class="section-kicker">
+            SYSTEM OVERVIEW
+        </div>
+
+        <h2>
+            Traffic Control Summary
+        </h2>
+
+    </div>
+
+    <div class="auto-control-badge">
+        ⚡ AI AUTO CONTROL
+    </div>
+
+</div>
+
+
+<div class="stats-grid">
+
+
+    <!-- TOTAL VEHICLES -->
+
+    <div class="stat-card stat-vehicles">
+
+        <div class="stat-icon">
+            🚗
+        </div>
+
+        <div class="stat-content">
+
+            <div class="stat-label">
+                TOTAL VEHICLES
+            </div>
+
+            <div
+                class="stat-value"
+                id="total-vehicles"
+            >
+                --
+            </div>
+
+            <div class="stat-description">
+                DETECTED ACROSS ALL ROADS
+            </div>
+
+        </div>
+
+    </div>
+
+
+
+    <!-- HIGH TRAFFIC -->
+
+    <div class="stat-card stat-density">
+
+        <div class="stat-icon">
+            🔴
+        </div>
+
+        <div class="stat-content">
+
+            <div class="stat-label">
+                HIGH TRAFFIC
+            </div>
+
+            <div
+                class="stat-value"
+                id="high-density-roads"
+            >
+                --
+            </div>
+
+            <div class="stat-description">
+                CURRENTLY CONGESTED
+            </div>
+
+        </div>
+
+    </div>
+
+
+
+    <!-- EMERGENCY -->
+
+    <div class="stat-card stat-emergency">
+
+        <div class="stat-icon">
+            🚨
+        </div>
+
+        <div class="stat-content">
+
+            <div class="stat-label">
+                EMERGENCY STATUS
+            </div>
+
+            <div
+                class="stat-value"
+                id="emergency-status"
+            >
+                --
+            </div>
+
+            <div class="stat-description">
+                PRIORITY MONITORING
+            </div>
+
+        </div>
+
+    </div>
+
+
+
+    <!-- ACTIVE SIGNAL -->
+
+    <div class="stat-card stat-signal">
+
+        <div class="stat-icon">
+            🚦
+        </div>
+
+        <div class="stat-content">
+
+            <div class="stat-label">
+                ACTIVE SIGNAL
+            </div>
+
+            <div
+                class="stat-value"
+                id="active-signal"
+            >
+                --
+            </div>
+
+            <div class="stat-description">
+                ADAPTIVE CONTROL
+            </div>
+
+        </div>
+
+    </div>
+
+</div>
+
+</section>
+
+<!-- =========================================================
+     OVERALL SIGNAL SUMMARY
+     ========================================================= -->
+
+<section class="dashboard-section overall-signal-section">
+
+    <div class="section-heading">
+
+        <div>
+
+            <div class="section-kicker">
+                INTERSECTION SIGNAL STATUS
+            </div>
+
+            <h2>
+                Overall Signal Summary
+            </h2>
+
+            <p class="section-description">
+                Live signal status and remaining time for all four approaches.
+            </p>
+
+        </div>
+
+        <div class="auto-control-badge">
+            ⚡ AI ADAPTIVE CONTROL
+        </div>
+
+    </div>
+
+
+    <div class="overall-signal-grid">
+
+
+        <!-- NORTH -->
+
+        <div class="overall-signal-card" id="overall-north">
+
+            <div class="overall-road-header">
+
+                <span class="overall-road-direction">
+                    N
+                </span>
+
+                <div>
+                    <strong>NORTH</strong>
+                    <small>NORTH APPROACH</small>
+                </div>
+
+            </div>
+
+
+            <div class="overall-signal-content">
+
+                <div class="overall-signal-light">
+
+                    <span class="overall-light red"></span>
+                    <span class="overall-light yellow"></span>
+                    <span class="overall-light green"></span>
+
+                </div>
+
+
+                <div class="overall-signal-state">
+
+                    <span>
+                        SIGNAL
+                    </span>
+
+                    <strong id="overall-north-signal">
+                        --
+                    </strong>
+
+                </div>
+
+
+                <div class="overall-signal-time">
+
+                    <strong id="overall-north-remaining">
+                        --
+                    </strong>
+
+                    <small>
+                        SEC
+                    </small>
+
+                </div>
+
+            </div>
+
+        </div>
+
+
+
+        <!-- SOUTH -->
+
+        <div class="overall-signal-card" id="overall-south">
+
+            <div class="overall-road-header">
+
+                <span class="overall-road-direction">
+                    S
+                </span>
+
+                <div>
+                    <strong>SOUTH</strong>
+                    <small>SOUTH APPROACH</small>
+                </div>
+
+            </div>
+
+
+            <div class="overall-signal-content">
+
+                <div class="overall-signal-light">
+
+                    <span class="overall-light red"></span>
+                    <span class="overall-light yellow"></span>
+                    <span class="overall-light green"></span>
+
+                </div>
+
+
+                <div class="overall-signal-state">
+
+                    <span>
+                        SIGNAL
+                    </span>
+
+                    <strong id="overall-south-signal">
+                        --
+                    </strong>
+
+                </div>
+
+
+                <div class="overall-signal-time">
+
+                    <strong id="overall-south-remaining">
+                        --
+                    </strong>
+
+                    <small>
+                        SEC
+                    </small>
+
+                </div>
+
+            </div>
+
+        </div>
+
+
+
+        <!-- EAST -->
+
+        <div class="overall-signal-card" id="overall-east">
+
+            <div class="overall-road-header">
+
+                <span class="overall-road-direction">
+                    E
+                </span>
+
+                <div>
+                    <strong>EAST</strong>
+                    <small>EAST APPROACH</small>
+                </div>
+
+            </div>
+
+
+            <div class="overall-signal-content">
+
+                <div class="overall-signal-light">
+
+                    <span class="overall-light red"></span>
+                    <span class="overall-light yellow"></span>
+                    <span class="overall-light green"></span>
+
+                </div>
+
+
+                <div class="overall-signal-state">
+
+                    <span>
+                        SIGNAL
+                    </span>
+
+                    <strong id="overall-east-signal">
+                        --
+                    </strong>
+
+                </div>
+
+
+                <div class="overall-signal-time">
+
+                    <strong id="overall-east-remaining">
+                        --
+                    </strong>
+
+                    <small>
+                        SEC
+                    </small>
+
+                </div>
+
+            </div>
+
+        </div>
+
+
+
+        <!-- WEST -->
+
+        <div class="overall-signal-card" id="overall-west">
+
+            <div class="overall-road-header">
+
+                <span class="overall-road-direction">
+                    W
+                </span>
+
+                <div>
+                    <strong>WEST</strong>
+                    <small>WEST APPROACH</small>
+                </div>
+
+            </div>
+
+
+            <div class="overall-signal-content">
+
+                <div class="overall-signal-light">
+
+                    <span class="overall-light red"></span>
+                    <span class="overall-light yellow"></span>
+                    <span class="overall-light green"></span>
+
+                </div>
+
+
+                <div class="overall-signal-state">
+
+                    <span>
+                        SIGNAL
+                    </span>
+
+                    <strong id="overall-west-signal">
+                        --
+                    </strong>
+
+                </div>
+
+
+                <div class="overall-signal-time">
+
+                    <strong id="overall-west-remaining">
+                        --
+                    </strong>
+
+                    <small>
+                        SEC
+                    </small>
+
+                </div>
+
+            </div>
+
+        </div>
+
+
+    </div>
+
+</section>
+
+<!-- =========================================================
+     LIVE FOUR-ROAD CAMERA CONTROL CENTER
+     ========================================================= -->
+
+<section class="dashboard-section camera-control-section">
+
+<div class="section-heading">
+
+    <div>
+
+        <div class="section-kicker">
+            COMPUTER VISION
+        </div>
+
+        <h2>
+            Live Traffic Monitoring
+        </h2>
+
+        <p class="section-description">
+            Real-time vehicle detection, counting and traffic density
+            analysis for all four approaches.
+        </p>
+
+    </div>
+
+    <div class="camera-system-status">
+        ● 4 CAMERAS ACTIVE
+    </div>
+
+</div>
+
+
+
+<div class="camera-grid traffic-camera-grid">
+
+
+
+    <!-- =================================================
+         NORTH
+         ================================================= -->
+
+    <div
+        class="camera-panel road-north"
+        id="north-camera-panel"
+    >
+
+        <div class="camera-label">
+
+            <div class="camera-road-name">
+
+                <span class="road-direction">
+                    N
+                </span>
+
+                <div>
+
+                    <strong>
+                        NORTH
+                    </strong>
+
+                    <small>
+                        NORTH APPROACH
+                    </small>
+
+                </div>
+
+            </div>
+
+
+            <span
+                class="demo-badge"
+                id="north-feed-status"
+            >
+                ● LIVE
+            </span>
+
+        </div>
+
+
+
+        <div class="camera-frame">
+
+            <img
+                class="road-camera"
+                src="{{ url_for('main.video_feed_road', road='North') }}"
+                alt="North Road traffic camera"
+            >
+
+            <div class="camera-live-label">
+                <span class="live-dot"></span>
+                LIVE
+            </div>
+
+            <div class="camera-ai-label">
+                YOLO AI VISION
+            </div>
+
+        </div>
+
+
+
+        <div class="traffic-status-strip">
+
+            <div
+                class="traffic-status-indicator"
+                id="north-traffic-status"
+            >
+                <span class="traffic-status-dot"></span>
+
+                <span>
+                    TRAFFIC
+                </span>
+            </div>
+
+        </div>
+
+
+
+        <div class="road-info">
+
+
+            <div class="road-metric">
+
+                <span>
+                    VEHICLES
+                </span>
+
+                <strong id="north-count">
+                    --
+                </strong>
+
+            </div>
+
+
+
+            <div class="road-metric">
+
+                <span>
+                    DENSITY
+                </span>
+
+                <strong id="north-density">
+                    --
+                </strong>
+
+            </div>
+
+
+        </div>
+
+
+
+        <div class="road-signal-card">
+
+            <div class="road-signal-light">
+
+                <span class="mini-light red"></span>
+                <span class="mini-light yellow"></span>
+                <span class="mini-light green"></span>
+
+            </div>
+
+            <div class="road-signal-info">
+
+                <span>
+                    TRAFFIC SIGNAL
+                </span>
+
+                <strong id="north-signal">
+                    --
+                </strong>
+
+            </div>
+
+            <div class="road-signal-time">
+
+                <strong id="north-remaining">
+                    --
+                </strong>
+
+                <small>
+                    SEC
+                </small>
+
+            </div>
+
+        </div>
+
+    </div>
+
+
+
+    <!-- =================================================
+         SOUTH
+         ================================================= -->
+
+    <div
+        class="camera-panel road-south"
+        id="south-camera-panel"
+    >
+
+        <div class="camera-label">
+
+            <div class="camera-road-name">
+
+                <span class="road-direction">
+                    S
+                </span>
+
+                <div>
+
+                    <strong>
+                        SOUTH
+                    </strong>
+
+                    <small>
+                        SOUTH APPROACH
+                    </small>
+
+                </div>
+
+            </div>
+
+
+            <span
+                class="demo-badge"
+                id="south-feed-status"
+            >
+                ● LIVE
+            </span>
+
+        </div>
+
+
+
+        <div class="camera-frame">
+
+            <img
+                class="road-camera"
+                src="{{ url_for('main.video_feed_road', road='South') }}"
+                alt="South Road traffic camera"
+            >
+
+            <div class="camera-live-label">
+                <span class="live-dot"></span>
+                LIVE
+            </div>
+
+            <div class="camera-ai-label">
+                YOLO AI VISION
+            </div>
+
+        </div>
+
+
+
+        <div class="traffic-status-strip">
+
+            <div
+                class="traffic-status-indicator"
+                id="south-traffic-status"
+            >
+                <span class="traffic-status-dot"></span>
+
+                <span>
+                    TRAFFIC
+                </span>
+            </div>
+
+        </div>
+
+
+
+        <div class="road-info">
+
+            <div class="road-metric">
+
+                <span>
+                    VEHICLES
+                </span>
+
+                <strong id="south-count">
+                    --
+                </strong>
+
+            </div>
+
+            <div class="road-metric">
+
+                <span>
+                    DENSITY
+                </span>
+
+                <strong id="south-density">
+                    --
+                </strong>
+
+            </div>
+
+        </div>
+
+
+
+        <div class="road-signal-card">
+
+            <div class="road-signal-light">
+
+                <span class="mini-light red"></span>
+                <span class="mini-light yellow"></span>
+                <span class="mini-light green"></span>
+
+            </div>
+
+            <div class="road-signal-info">
+
+                <span>
+                    TRAFFIC SIGNAL
+                </span>
+
+                <strong id="south-signal">
+                    --
+                </strong>
+
+            </div>
+
+            <div class="road-signal-time">
+
+                <strong id="south-remaining">
+                    --
+                </strong>
+
+                <small>
+                    SEC
+                </small>
+
+            </div>
+
+        </div>
+
+    </div>
+
+
+
+    <!-- =================================================
+         EAST
+         ================================================= -->
+
+    <div
+        class="camera-panel road-east"
+        id="east-camera-panel"
+    >
+
+        <div class="camera-label">
+
+            <div class="camera-road-name">
+
+                <span class="road-direction">
+                    E
+                </span>
+
+                <div>
+
+                    <strong>
+                        EAST
+                    </strong>
+
+                    <small>
+                        EAST APPROACH
+                    </small>
+
+                </div>
+
+            </div>
+
+
+            <span
+                class="demo-badge"
+                id="east-feed-status"
+            >
+                ● LIVE
+            </span>
+
+        </div>
+
+
+
+        <div class="camera-frame">
+
+            <img
+                class="road-camera"
+                src="{{ url_for('main.video_feed_road', road='East') }}"
+                alt="East Road traffic camera"
+            >
+
+            <div class="camera-live-label">
+                <span class="live-dot"></span>
+                LIVE
+            </div>
+
+            <div class="camera-ai-label">
+                YOLO AI VISION
+            </div>
+
+        </div>
+
+
+
+        <div class="traffic-status-strip">
+
+            <div
+                class="traffic-status-indicator"
+                id="east-traffic-status"
+            >
+                <span class="traffic-status-dot"></span>
+
+                <span>
+                    TRAFFIC
+                </span>
+
+            </div>
+
+        </div>
+
+
+
+        <div class="road-info">
+
+            <div class="road-metric">
+
+                <span>
+                    VEHICLES
+                </span>
+
+                <strong id="east-count">
+                    --
+                </strong>
+
+            </div>
+
+            <div class="road-metric">
+
+                <span>
+                    DENSITY
+                </span>
+
+                <strong id="east-density">
+                    --
+                </strong>
+
+            </div>
+
+        </div>
+
+
+
+        <div class="road-signal-card">
+
+            <div class="road-signal-light">
+
+                <span class="mini-light red"></span>
+                <span class="mini-light yellow"></span>
+                <span class="mini-light green"></span>
+
+            </div>
+
+            <div class="road-signal-info">
+
+                <span>
+                    TRAFFIC SIGNAL
+                </span>
+
+                <strong id="east-signal">
+                    --
+                </strong>
+
+            </div>
+
+            <div class="road-signal-time">
+
+                <strong id="east-remaining">
+                    --
+                </strong>
+
+                <small>
+                    SEC
+                </small>
+
+            </div>
+
+        </div>
+
+    </div>
+
+
+
+    <!-- =================================================
+         WEST
+         ================================================= -->
+
+    <div
+        class="camera-panel road-west"
+        id="west-camera-panel"
+    >
+
+        <div class="camera-label">
+
+            <div class="camera-road-name">
+
+                <span class="road-direction">
+                    W
+                </span>
+
+                <div>
+
+                    <strong>
+                        WEST
+                    </strong>
+
+                    <small>
+                        WEST APPROACH
+                    </small>
+
+                </div>
+
+            </div>
+
+
+            <span
+                class="demo-badge"
+                id="west-feed-status"
+            >
+                ● LIVE
+            </span>
+
+        </div>
+
+
+
+        <div class="camera-frame">
+
+            <img
+                class="road-camera"
+                src="{{ url_for('main.video_feed_road', road='West') }}"
+                alt="West Road traffic camera"
+            >
+
+            <div class="camera-live-label">
+                <span class="live-dot"></span>
+                LIVE
+            </div>
+
+            <div class="camera-ai-label">
+                YOLO AI VISION
+            </div>
+
+        </div>
+
+
+
+        <div class="traffic-status-strip">
+
+            <div
+                class="traffic-status-indicator"
+                id="west-traffic-status"
+            >
+                <span class="traffic-status-dot"></span>
+
+                <span>
+                    TRAFFIC
+                </span>
+
+            </div>
+
+        </div>
+
+
+
+        <div class="road-info">
+
+            <div class="road-metric">
+
+                <span>
+                    VEHICLES
+                </span>
+
+                <strong id="west-count">
+                    --
+                </strong>
+
+            </div>
+
+            <div class="road-metric">
+
+                <span>
+                    DENSITY
+                </span>
+
+                <strong id="west-density">
+                    --
+                </strong>
+
+            </div>
+
+        </div>
+
+
+
+        <div class="road-signal-card">
+
+            <div class="road-signal-light">
+
+                <span class="mini-light red"></span>
+                <span class="mini-light yellow"></span>
+                <span class="mini-light green"></span>
+
+            </div>
+
+            <div class="road-signal-info">
+
+                <span>
+                    TRAFFIC SIGNAL
+                </span>
+
+                <strong id="west-signal">
+                    --
+                </strong>
+
+            </div>
+
+            <div class="road-signal-time">
+
+                <strong id="west-remaining">
+                    --
+                </strong>
+
+                <small>
+                    SEC
+                </small>
+
+            </div>
+
+        </div>
+
+    </div>
+
+
+</div>
+
+</section>
+
+<!-- =========================================================
+     TRAFFIC OVERVIEW
+     ========================================================= -->
+
+<section class="dashboard-section traffic-overview-section">
+
+<div class="section-heading">
+
+    <div>
+
+        <div class="section-kicker">
+            AI ANALYTICS
+        </div>
+
+        <h2>
+            Traffic Overview
+        </h2>
+
+    </div>
+
+</div>
+
+
+<div class="traffic-overview-grid">
+
+
+    <!-- HIGH TRAFFIC -->
+
+    <div class="overview-card high">
+
+        <div class="overview-card-icon">
+            🔴
+        </div>
+
+        <div>
+
+            <span>
+                HIGH TRAFFIC
+            </span>
+
+            <strong id="high-traffic-roads">
+                --
+            </strong>
+
+            <small id="high-traffic-names">
+                Monitoring...
+            </small>
+
+        </div>
+
+    </div>
+
+
+
+    <!-- MEDIUM TRAFFIC -->
+
+    <div class="overview-card medium">
+
+        <div class="overview-card-icon">
+            🟡
+        </div>
+
+        <div>
+
+            <span>
+                MEDIUM TRAFFIC
+            </span>
+
+            <strong id="medium-traffic-roads">
+                --
+            </strong>
+
+            <small id="medium-traffic-names">
+                Monitoring...
+            </small>
+
+        </div>
+
+    </div>
+
+
+
+    <!-- LOW TRAFFIC -->
+
+    <div class="overview-card low">
+
+        <div class="overview-card-icon">
+            🟢
+        </div>
+
+        <div>
+
+            <span>
+                LOW TRAFFIC
+            </span>
+
+            <strong id="low-traffic-roads">
+                --
+            </strong>
+
+            <small id="low-traffic-names">
+                Monitoring...
+            </small>
+
+        </div>
+
+    </div>
+
+
+
+    <!-- ACTIVE SIGNAL -->
+
+    <div class="overview-card signal">
+
+        <div class="overview-card-icon">
+            🚦
+        </div>
+
+        <div>
+
+            <span>
+                ACTIVE SIGNAL
+            </span>
+
+            <strong id="overview-active-signal">
+                --
+            </strong>
+
+            <small>
+                AI ADAPTIVE CONTROL
+            </small>
+
+        </div>
+
+    </div>
+
+</div>
+
+</section>
+
+<!-- =========================================================
+     EMERGENCY PRIORITY
+     ========================================================= -->
+
+<section class="dashboard-section emergency-section">
+
+<div class="section-heading">
+
+    <div>
+
+        <div class="section-kicker emergency-kicker">
+            PRIORITY SYSTEM
+        </div>
+
+        <h2>
+            Emergency Vehicle Priority
+        </h2>
+
+    </div>
+
+    <div class="emergency-system-badge">
+        🚨 MONITORING ACTIVE
+    </div>
+
+</div>
+
+
+<div
+    id="emergency-priority-panel"
+    class="emergency-priority-panel"
+>
+
+    <div class="emergency-idle-icon">
+        🛡️
+    </div>
+
+    <div>
+
+        <strong>
+            NO ACTIVE EMERGENCY
+        </strong>
+
+        <p>
+            Ambulances, fire trucks and police vehicles are
+            continuously monitored by the AI detection system.
+        </p>
+
+    </div>
+
+</div>
+
+</section>
+
+<!-- =========================================================
+     SIGNAL CONTROL SUMMARY
+     ========================================================= -->
+
+<section class="dashboard-section signal-summary-section">
+
+<div class="section-heading">
+
+    <div>
+
+        <div class="section-kicker">
+            ADAPTIVE SIGNAL CONTROL
+        </div>
+
+        <h2>
+            Current Signal Information
+        </h2>
+
+    </div>
+
+    <div class="auto-control-badge">
+        ⚡ AI CONTROL ACTIVE
+    </div>
+
+</div>
+
+
+<div class="signal-summary-grid">
+
+
+    <div class="signal-summary-card">
+
+        <span>
+            ACTIVE APPROACH
+        </span>
+
+        <strong id="signal-road">
+            --
+        </strong>
+
+    </div>
+
+
+
+    <div class="signal-summary-card">
+
+        <span>
+            SIGNAL MODE
+        </span>
+
+        <strong id="signal-mode">
+            --
+        </strong>
+
+    </div>
+
+
+
+    <div class="signal-summary-card">
+
+        <span>
+            GREEN DURATION
+        </span>
+
+        <strong>
+
+            <span id="signal-duration">
+                --
+            </span>
+
+            <small>
+                SEC
+            </small>
+
+        </strong>
+
+    </div>
+
+
+
+    <div class="signal-summary-card highlight">
+
+        <span>
+            REMAINING
+        </span>
+
+        <strong>
+
+            <span id="signal-remaining">
+                --
+            </span>
+
+            <small>
+                SEC
+            </small>
+
+        </strong>
+
+    </div>
+
+</div>
+
+</section>
+
+<!-- =========================================================
+     EXISTING DATA CONTAINERS
+     ========================================================= -->
+
+<section class="dashboard-section hidden-data-section">
+
+<div
+    id="traffic-container"
+    class="traffic-container"
+>
+
+    <p>
+        Loading traffic data...
+    </p>
+
+</div>
+
+
+<div
+    id="emergency-container"
+    class="emergency-container"
+>
+
+    <p>
+        Checking emergency status...
+    </p>
+
+</div>
+
+</section>
+
+</main>
+
+<!-- =========================================================
+     JAVASCRIPT
+     ========================================================= -->
+
+<script
+    src="{{ url_for('static', filename='js/dashboard.js') }}"
+></script>
+<script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+</body>
+
+</html>

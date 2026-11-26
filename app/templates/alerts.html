@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Alerts - TrafficVision AI</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body class="trafficvision-page">
+
+<header class="main-header">
+    <div class="header-brand">
+        <div class="brand-icon">🚦</div>
+        <div>
+            <h1>TRAFFICVISION <span>AI</span></h1>
+            <p>TRAFFIC ALERTS & EMERGENCY NOTIFICATIONS</p>
+        </div>
+    </div>
+
+    <button id="theme-toggle" class="theme-toggle" type="button">
+    ☀️ Light Mode
+</button>
+
+    <div class="header-status">
+        <span class="status-badge emergency">🚨 EMERGENCY MONITORING</span>
+    </div>
+</header>
+
+<nav class="dashboard-nav">
+    <a href="/" class="nav-item"><span>◈</span> Dashboard</a>
+    <a href="/signal-status" class="nav-item"><span>🚦</span> Signal Status</a>
+    <a href="/alerts" class="nav-item active"><span>⚠</span> Alerts</a>
+    <a href="/reports" class="nav-item"><span>▣</span> Reports</a>
+</nav>
+
+<main class="dashboard">
+
+    
+
+
+    <!-- ALERT FILTER BUTTONS -->
+    <div class="alert-filter-buttons">
+
+        <button class="alert-filter-btn active"
+                id="emergency-btn"
+                onclick="showAlertCategory('emergency')">
+            🚨 Emergency Alerts
+        </button>
+
+        <button class="alert-filter-btn"
+                id="congestion-btn"
+                onclick="showAlertCategory('congestion')">
+            🚦 Congestion Alerts
+        </button>
+
+    </div>
+
+    <section class="dashboard-section alert-category-section" id="emergency-section">
+        <div class="section-heading">
+            <div>
+                <div class="section-kicker emergency-kicker">PRIORITY SYSTEM</div>
+                <h2>Emergency Alerts</h2>
+            </div>
+        </div>
+
+        <div id="emergency-alerts" class="alerts-grid">
+            <p class="alert-empty">Loading emergency alerts...</p>
+        </div>
+    </section>
+
+    <section class="dashboard-section alert-category-section" id="congestion-section" style="display: none;">
+        <div class="section-heading">
+            <div>
+                <div class="section-kicker">TRAFFIC MONITORING</div>
+                <h2>Congestion Alerts</h2>
+            </div>
+        </div>
+
+        <div id="congestion-alerts" class="alerts-grid">
+            <p class="alert-empty">Loading congestion alerts...</p>
+        </div>
+    </section>
+
+</main>
+
+<script src="{{ url_for('static', filename='js/alerts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+
+</body>
+</html>
