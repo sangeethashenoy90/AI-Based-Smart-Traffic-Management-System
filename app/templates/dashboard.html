@@ -14,6 +14,32 @@
   <article class="metric-card metric-emergency"><div class="metric-topline"><span class="metric-icon"><svg><use href="#icon-alert"/></svg></span><span class="metric-kicker">PRIORITY MONITOR</span></div><span class="metric-label">Emergency status</span><strong class="metric-value metric-value-text" id="emergency-status">--</strong><span class="metric-detail">Ambulance · fire · police</span></article>
 </section>
 
+<section class="surface-card signal-timing-panel" id="signal-timings" aria-label="Four-approach signal timings">
+  <header class="section-head"><div><p class="eyebrow">LIVE SIGNAL TIMINGS</p><h2>Four-approach signal timings</h2><p class="section-subtitle">One synchronized countdown from the active backend signal schedule</p></div><span class="metric-source-tag">LIVE SCHEDULE</span></header>
+  <div id="timing-emergency-summary" class="timing-emergency-summary" aria-live="polite">Emergency priority is clear</div>
+  <div class="signal-timing-grid">
+  {% for road in ['North','South','East','West'] %}
+    {% set key = road|lower %}
+    <article class="signal-timing-card" id="timing-{{ key }}" data-approach="{{ road }}">
+      <header class="signal-timing-card-head">
+        <span class="signal-timing-direction">{{ road[0] }}</span>
+        <div class="signal-timing-title"><strong>{{ road }}</strong><span id="timing-{{ key }}-priority">Normal priority</span></div>
+        <span class="signal-timing-state"><i id="timing-{{ key }}-lamp" class="timing-lamp red"></i><b id="timing-{{ key }}-color">RED</b></span>
+      </header>
+      <div class="signal-timing-countdowns">
+        <div><span>Green remaining</span><strong id="timing-{{ key }}-green">--</strong></div>
+        <div><span>Red wait</span><strong id="timing-{{ key }}-wait">--</strong></div>
+      </div>
+      <div class="signal-timing-facts">
+        <div><span>Vehicles</span><strong id="timing-{{ key }}-count">--</strong></div>
+        <div><span>Density</span><strong id="timing-{{ key }}-density">--</strong></div>
+        <div><span>Allocated green</span><strong id="timing-{{ key }}-allocation">--</strong></div>
+      </div>
+    </article>
+  {% endfor %}
+  </div>
+</section>
+
 <section class="overview-grid">
   <article class="surface-card intersection-card" aria-label="Current four-way signal state">
     <header class="section-head"><div><p class="eyebrow">INTERSECTION CONTROL</p><h2>Live signal map</h2><p class="section-subtitle">Current phase with approach waiting estimates</p></div><span class="live-badge"><i></i> LIVE STATE</span></header>
@@ -49,12 +75,12 @@
 
 <section class="section-title-row" id="analytics"><div><p class="eyebrow">NETWORK INTELLIGENCE</p><h2>Traffic analytics</h2><p>Historical flow and upcoming density are shown as separate data types.</p></div><span class="data-refresh-label" id="analytics-updated">Loading analytics</span></section>
 <section class="analytics-grid">
-  <article class="surface-card analytics-panel trends-panel"><header class="section-head"><div><p class="eyebrow">OBSERVED FLOW</p><h3>Approach traffic trend</h3></div><label class="select-shell"><span class="sr-only">Trend period</span><select id="trend-period" class="report-select"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label></header><div id="trend-chart" class="trend-chart"></div><div class="chart-legend"><span><i class="legend-square trend-road-0"></i>North</span><span><i class="legend-square trend-road-1"></i>South</span><span><i class="legend-square trend-road-2"></i>East</span><span><i class="legend-square trend-road-3"></i>West</span></div><p class="data-caption">Tracked passage records from MySQL · actual measurements</p></article>
-  <article class="surface-card analytics-panel peak-panel"><header class="section-head"><div><p class="eyebrow">HISTORICAL PATTERN</p><h3>Peak traffic windows</h3></div><span class="metric-source-tag">OBSERVED</span></header><div id="peak-hours" class="analytics-list"><span class="empty-inline">Waiting for historical passage data</span></div></article>
+  <article class="surface-card analytics-panel trends-panel"><header class="section-head"><div><p class="eyebrow">OBSERVED FLOW</p><h3>Approach traffic trend</h3></div><label class="select-shell"><span class="sr-only">Trend period</span><select id="trend-period" class="report-select"><option value="daily">Daily · hourly</option><option value="weekly">Weekly · daily</option><option value="monthly">Monthly · daily</option></select></label></header><div id="trend-chart" class="trend-chart" aria-live="polite"></div><div class="chart-legend" aria-label="Traffic approaches"><span class="trend-legend trend-road-0" id="trend-legend-north"><i></i><span>North</span><small hidden></small></span><span class="trend-legend trend-road-1" id="trend-legend-south"><i></i><span>South</span><small hidden></small></span><span class="trend-legend trend-road-2" id="trend-legend-east"><i></i><span>East</span><small hidden></small></span><span class="trend-legend trend-road-3" id="trend-legend-west"><i></i><span>West</span><small hidden></small></span></div><p class="data-caption">Tracked passage records from MySQL · actual measurements</p></article>
+  <article class="surface-card analytics-panel peak-panel"><header class="section-head"><div><p class="eyebrow">HISTORICAL PATTERN</p><h3>Peak traffic windows</h3></div><span class="metric-source-tag">OBSERVED</span></header><div id="peak-hours" class="analytics-list"><span class="empty-inline">Waiting for historical passage data</span></div><div class="analytics-list"><strong>Upcoming forecast peaks</strong><div id="upcoming-peaks" class="analytics-list"><span class="empty-inline">Waiting for sufficient density history</span></div></div></article>
   <article class="surface-card analytics-panel forecast-panel"><header class="section-head"><div><p class="eyebrow">HISTORICAL MODEL</p><h3>Upcoming density forecast</h3></div><span class="forecast-tag">PREDICTION</span></header><p class="section-subtitle" id="forecast-source">Forecasts use historical MySQL density samples.</p><div id="forecast-grid" class="forecast-grid"><p class="empty-inline">Loading historical predictions…</p></div><p class="data-caption">Predicted conditions · not current camera measurements</p></article>
 </section>
 
 <section class="section-title-row section-title-compact" id="system-performance"><div><p class="eyebrow">PLATFORM TELEMETRY</p><h2>System performance</h2></div><span class="status-chip" id="system-health">Checking health</span></section>
 <section class="surface-card performance-panel"><div id="performance-grid" class="performance-grid"></div><div class="system-errors-wrap"><div class="system-errors-heading"><strong>Recent system events</strong><a href="/alerts">Alert center <svg><use href="#icon-chevron"/></svg></a></div><div id="system-errors" class="system-errors">Loading system events</div></div></section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='js/dashboard.js', v=6) }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/dashboard.js', v=14) }}" defer></script>{% endblock %}

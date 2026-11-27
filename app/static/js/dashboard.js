@@ -210,6 +210,20 @@ function updateTrafficOverview(data) {
     });
 }
 
+function updateSignalTimingFacts(data) {
+    const emergency = data.emergency || {};
+    ["North", "South", "East", "West"].forEach(road => {
+        const key = road.toLowerCase();
+        const approach = data.approaches?.[road] || {};
+        setText(`timing-${key}-count`, Number(approach.total ?? approach.vehicle_count ?? approach.count ?? 0));
+        setText(`timing-${key}-density`, String(approach.density || "Unknown").toUpperCase());
+        const allocation = data.signal?.green_allocations?.[road];
+        setText(`timing-${key}-allocation`, allocation ? `${allocation.duration}s` : "--");
+        const prioritized = Boolean(emergency.active && emergency.approach === road);
+        setText(`timing-${key}-priority`, prioritized ? "Emergency priority" : "Normal priority");
+    });
+}
+
 function updateEmergencyPanel(data) {
     const panel = document.getElementById("emergency-priority-panel");
     if (!panel) return;
@@ -242,6 +256,16 @@ function renderForecasts(data) {
     const root = document.getElementById("forecast-grid");
     root.replaceChildren();
     const predictions = data.predictions || [];
+    const coverage = data.forecast_coverage || {};
+    const byApproach = coverage.by_approach || {};
+    const source = document.getElementById("forecast-source");
+    if (source) {
+        source.textContent = `${coverage.lookback_days || 0}-day lookback · ${coverage.required_matching_days || 0} matching days required · ` +
+            ["North", "South", "East", "West"].map(road => {
+                const item = byApproach[road] || {};
+                return `${road}: ${item.available_days || 0} days / ${(item.available_records || 0).toLocaleString()} records`;
+            }).join(" · ");
+    }
     const hours = [...new Set(predictions.map(item => item.target_at))];
     if (!hours.length) {
         const empty = document.createElement("p");
@@ -263,46 +287,225 @@ function renderForecasts(data) {
             line.textContent = item?.status === "predicted"
                 ? `${road}: ${item.predicted_density} · ${item.predicted_vehicle_count} avg · ${item.sample_days} days`
                 : `${road}: Insufficient history (${item?.sample_days || 0} days)`;
+            if (item?.status === "predicted") {
+                const methodNames = {
+                    matching_weekday_hour: "matching weekday/hour",
+                    same_hour_other_weekdays: "same hour, other weekdays",
+                    recent_approach_baseline: "recent approach pattern"
+                };
+                line.textContent = `${road}: ${item.predicted_density} · ${item.predicted_vehicle_count} expected vehicles · ${methodNames[item.forecast_method] || "historical pattern"} · ${item.confidence || "unknown"} confidence`;
+                if (item.limited_history_warning) {
+                    line.title = item.limited_history_warning;
+                    line.setAttribute("aria-label", `${line.textContent}. ${item.limited_history_warning}`);
+                    line.classList.add("forecast-limited");
+                    line.textContent += " · LIMITED HISTORY";
+                }
+            } else {
+                line.textContent = `${road}: Insufficient history (${item?.sample_days || 0}/${item?.required_sample_days || coverage.required_matching_days || 0} matching days); need ${item?.additional_sample_days || 0} more matching weekday/hour day(s). ${item?.available_history_days || 0} available across the lookback, ${item?.available_history_records || 0} records.`;
+            }
             column.appendChild(line);
         });
         root.appendChild(column);
     });
+
+    const peakRoot = document.getElementById("upcoming-peaks");
+    if (peakRoot) {
+        peakRoot.replaceChildren();
+        const peaks = data.upcoming_peak_periods || [];
+        if (!peaks.length) {
+            peakRoot.textContent = "No upcoming peak estimate: no forecast slot met the matching-history requirement.";
+        } else {
+            peaks.forEach(item => {
+                const row = document.createElement("div");
+                row.className = "analytics-list-row";
+                const time = new Date(item.target_at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+                const method = item.forecast_method === "matching_weekday_hour" ? "weekday/hour pattern"
+                    : item.forecast_method === "same_hour_other_weekdays" ? "same-hour pattern"
+                        : "recent pattern";
+                row.textContent = `${time} · ${item.approach} · ${item.predicted_density} · ${item.predicted_vehicle_count} expected vehicles (${method}, ${item.confidence || "unknown"} confidence)`;
+                peakRoot.appendChild(row);
+            });
+        }
+    }
+}
+
+let trendChartData = null;
+let trendChartPeriod = "daily";
+let trendChartResizeObserver = null;
+const trendRoads = ["North", "South", "East", "West"];
+const trendColors = ["#42b7e8", "#42c58a", "#edae4b", "#9c83f5"];
+const svgNamespace = "http://www.w3.org/2000/svg";
+
+function svgNode(tag, attributes = {}) {
+    const node = document.createElementNS(svgNamespace, tag);
+    Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, value));
+    return node;
+}
+
+function trendPeriodLabel(value, period, long = false) {
+    if (period === "daily") {
+        const date = new Date(value.replace(" ", "T"));
+        return long ? date.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+            : value.slice(11, 16);
+    }
+    const [year, month, day] = value.split("-").map(Number);
+    const date = new Date(year, month - 1, day);
+    return long ? date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
+        : date.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function trendCalendarKey(date) {
+    const pad = value => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function trendTimeAxis(rows, period, generatedAt) {
+    const reference = new Date(generatedAt || Date.now());
+    if (!Number.isFinite(reference.getTime())) return [...new Set(rows.map(row => row.period))].sort();
+    const labels = [];
+    if (period === "daily") {
+        const hour = new Date(reference);
+        hour.setMinutes(0, 0, 0);
+        hour.setHours(hour.getHours() - 23);
+        for (let index = 0; index < 24; index += 1) {
+            const value = new Date(hour);
+            value.setHours(hour.getHours() + index);
+            labels.push(`${trendCalendarKey(value)} ${String(value.getHours()).padStart(2, "0")}:00`);
+        }
+    } else {
+        const day = new Date(reference.getFullYear(), reference.getMonth(), period === "monthly" ? 1 : reference.getDate() - 6);
+        const finalDay = new Date(reference.getFullYear(), reference.getMonth(), reference.getDate());
+        while (day <= finalDay) {
+            labels.push(trendCalendarKey(day));
+            day.setDate(day.getDate() + 1);
+        }
+    }
+    return [...new Set([...labels, ...rows.map(row => row.period)])].sort();
 }
 
 function renderTrend(data, period) {
     const root = document.getElementById("trend-chart");
-    root.replaceChildren();
+    if (!root) return;
+    trendChartData = data;
+    trendChartPeriod = period;
     const rows = data.trends?.[period] || [];
-    const periods = [...new Set(rows.map(row => row.period))].slice(-10);
-    if (!periods.length) {
-        const empty = document.createElement("p");
-        empty.className = "alert-empty";
-        empty.textContent = "No passage history is available for this range.";
-        root.appendChild(empty);
-        return;
-    }
-    const maximum = Math.max(1, ...rows.filter(row => periods.includes(row.period)).map(row => Number(row.total) || 0));
-    periods.forEach(label => {
-        const bucket = rows.filter(row => row.period === label);
-        const line = document.createElement("div");
-        line.className = "trend-row";
-        const title = document.createElement("span");
-        title.textContent = label;
-        const bars = document.createElement("div");
-        bars.className = "trend-bars";
-        ["North", "South", "East", "West"].forEach((road, index) => {
-            const value = Number(bucket.find(row => row.approach === road)?.total) || 0;
-            const bar = document.createElement("i");
-            bar.title = `${road}: ${value}`;
-            bar.style.width = `${Math.max(value > 0 ? 2 : 0, value / maximum * 100)}%`;
-            bar.className = `trend-road-${index}`;
-            bars.appendChild(bar);
-        });
-        const total = document.createElement("b");
-        total.textContent = bucket.reduce((sum, row) => sum + (Number(row.total) || 0), 0).toLocaleString();
-        line.append(title, bars, total);
-        root.appendChild(line);
+    const periods = trendTimeAxis(rows, period, data.generated_at);
+    root.replaceChildren();
+    if (trendChartResizeObserver) trendChartResizeObserver.disconnect();
+    const shell = document.createElement("div");
+    shell.className = "trend-chart-shell";
+    const tooltip = document.createElement("div");
+    tooltip.className = "trend-tooltip";
+    tooltip.setAttribute("role", "status");
+    tooltip.hidden = true;
+    const width = Math.max(300, Math.round(root.clientWidth || root.getBoundingClientRect().width || 640));
+    const height = width < 480 ? 340 : 390;
+    const margin = { top: 42, right: 22, bottom: 70, left: 76 };
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = height - margin.top - margin.bottom;
+    const groupWidth = plotWidth / Math.max(1, periods.length);
+    const xFor = index => margin.left + (index + 0.5) * groupWidth;
+    const values = rows.map(row => Number(row.total)).filter(value => Number.isFinite(value) && value >= 0);
+    const maxValue = Math.max(1, ...values);
+    const step = Math.max(1, Math.ceil(maxValue / 4));
+    const yMaximum = step * 4;
+    const yFor = value => margin.top + plotHeight - (value / yMaximum) * plotHeight;
+    const svg = svgNode("svg", {
+        class: "traffic-trend-svg", viewBox: `0 0 ${width} ${height}`, role: "group",
+        "aria-label": `${period} grouped vehicle passage counts for North, South, East and West approaches`
     });
+    const defs = svgNode("defs");
+    trendRoads.forEach((road, index) => {
+        const gradient = svgNode("linearGradient", { id: `trend-fill-${index}`, x1: "0", x2: "0", y1: "0", y2: "1" });
+        gradient.append(svgNode("stop", { offset: "0%", "stop-color": trendColors[index], "stop-opacity": "0.98" }));
+        gradient.append(svgNode("stop", { offset: "100%", "stop-color": trendColors[index], "stop-opacity": "0.78" }));
+        defs.appendChild(gradient);
+    });
+    svg.appendChild(defs);
+
+    for (let tick = 0; tick <= 4; tick += 1) {
+        const value = yMaximum - step * tick;
+        const y = yFor(value);
+        svg.appendChild(svgNode("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, class: "trend-gridline" }));
+        const label = svgNode("text", { x: margin.left - 8, y: y + 3, "text-anchor": "end", class: "trend-axis-label" });
+        label.textContent = value.toLocaleString();
+        svg.appendChild(label);
+    }
+    const axisTitle = svgNode("text", {
+        x: margin.left, y: 22, "text-anchor": "start", class: "trend-axis-title"
+    });
+    axisTitle.textContent = "Vehicles";
+    svg.appendChild(axisTitle);
+
+    const minimumLabelSpacing = period === "daily" ? 92 : 84;
+    const labelCount = Math.min(periods.length, Math.max(2, Math.floor(plotWidth / minimumLabelSpacing)));
+    const labelIndexes = new Set(labelCount <= 1
+        ? [0]
+        : Array.from({ length: labelCount }, (_, index) =>
+            Math.round(index * (periods.length - 1) / (labelCount - 1))));
+    periods.forEach((value, index) => {
+        if (!labelIndexes.has(index)) return;
+        const anchor = index === 0 ? "start" : index === periods.length - 1 ? "end" : "middle";
+        const label = svgNode("text", { x: xFor(index), y: height - 24, "text-anchor": anchor, class: "trend-axis-label" });
+        label.textContent = trendPeriodLabel(value, period);
+        svg.appendChild(label);
+    });
+
+    const showTooltip = (event, road, value, periodLabel) => {
+        tooltip.textContent = `${road} · ${Number(value).toLocaleString()} vehicles · ${trendPeriodLabel(periodLabel, period, true)}`;
+        tooltip.hidden = false;
+        const bounds = shell.getBoundingClientRect();
+        const targetBounds = event.currentTarget.getBoundingClientRect();
+        const clientX = event.clientX || targetBounds.left + targetBounds.width / 2;
+        const clientY = event.clientY || targetBounds.top;
+        tooltip.style.left = `${Math.max(8, Math.min(bounds.width - tooltip.offsetWidth - 8, clientX - bounds.left + 10))}px`;
+        tooltip.style.top = `${Math.max(4, clientY - bounds.top - 38)}px`;
+    };
+    trendRoads.forEach((road, roadIndex) => {
+        const approachRows = rows.filter(row => row.approach === road);
+        const legend = document.getElementById(`trend-legend-${road.toLowerCase()}`);
+        const legendNote = legend?.querySelector("small");
+        if (legendNote) {
+            legendNote.hidden = approachRows.length > 0;
+            legendNote.textContent = approachRows.length > 0 ? "" : "no observations";
+        }
+        if (legend) legend.setAttribute("aria-label", `${road}${approachRows.length ? " observations available" : " has no observations in this period"}`);
+        const byPeriod = new Map(approachRows.map(row => [row.period, Number(row.total)]));
+        periods.forEach((periodValue, periodIndex) => {
+            const count = byPeriod.get(periodValue);
+            if (!Number.isFinite(count) || count < 0) return;
+            const barSlot = groupWidth * 0.98 / trendRoads.length;
+            const barWidth = barSlot * 0.96;
+            const groupStart = margin.left + periodIndex * groupWidth + (groupWidth - barSlot * trendRoads.length) / 2;
+            const barX = groupStart + roadIndex * barSlot + (barSlot - barWidth) / 2;
+            const barY = yFor(count);
+            const barHeight = margin.top + plotHeight - barY;
+            const bar = svgNode("rect", {
+                x: barX, y: barY, width: barWidth, height: Math.max(0, barHeight), rx: Math.min(6, barWidth * 0.24),
+                fill: `url(#trend-fill-${roadIndex})`, class: `trend-bar trend-series-${roadIndex}`,
+                tabindex: "0", role: "button",
+                "aria-label": `${road}, ${count.toLocaleString()} vehicles, ${trendPeriodLabel(periodValue, period, true)}`
+            });
+            bar.addEventListener("pointerenter", event => showTooltip(event, road, count, periodValue));
+            bar.addEventListener("pointermove", event => showTooltip(event, road, count, periodValue));
+            bar.addEventListener("click", event => showTooltip(event, road, count, periodValue));
+            bar.addEventListener("pointerleave", () => { tooltip.hidden = true; });
+            bar.addEventListener("focus", event => showTooltip(event, road, count, periodValue));
+            bar.addEventListener("blur", () => { tooltip.hidden = true; });
+            svg.appendChild(bar);
+        });
+    });
+    shell.append(svg, tooltip);
+    const viewport = document.createElement("div");
+    viewport.className = "trend-chart-viewport";
+    viewport.appendChild(shell);
+    root.appendChild(viewport);
+    if (typeof ResizeObserver !== "undefined") {
+        trendChartResizeObserver = new ResizeObserver(() => {
+            if (trendChartData && root.isConnected) renderTrend(trendChartData, trendChartPeriod);
+        });
+        trendChartResizeObserver.observe(root);
+    }
 }
 
 async function updateAnalytics() {
@@ -402,6 +605,7 @@ async function updateDashboard() {
         if (!response.ok) throw new Error("Failed to fetch traffic data");
         const data = await response.json();
         window.TrafficSignalClock?.sync(data.signal, data.emergency);
+        updateSignalTimingFacts(data);
         updateTopStats(data);
         updateRoadCards(data);
         updateLiveTrafficBars(data);
