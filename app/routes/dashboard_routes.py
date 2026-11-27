@@ -6,6 +6,8 @@ from flask import Blueprint, render_template, jsonify, Response
 
 from control import traffic_engine
 from db import db_operations
+from control.system_config import get_config
+from reports.traffic_analytics import get_analytics_snapshot
 
 
 main_bp = Blueprint("main", __name__)
@@ -33,11 +35,26 @@ def api_state():
     )
 
 
+@main_bp.route("/api/analytics")
+def api_analytics():
+    state = traffic_engine.get_state_snapshot()
+    return jsonify(get_analytics_snapshot(state["approaches"], get_config()))
+
+
+@main_bp.route("/api/performance")
+def api_performance():
+    events = db_operations.get_recent_system_events(20)
+    return jsonify({
+        **traffic_engine.get_performance_snapshot(),
+        "recent_errors": events,
+    })
+
+
 @main_bp.route("/api/alerts/<alert_type>")
 def api_alerts(alert_type):
 
     rows = db_operations.get_recent_alerts(
-        alert_type=alert_type,
+        alert_type=None if alert_type == "all" else alert_type,
         limit=15
     )
 

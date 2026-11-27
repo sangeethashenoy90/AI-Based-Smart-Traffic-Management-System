@@ -3,11 +3,6 @@
 // SMOOTH COUNTDOWN DISPLAY
 // ============================================
 
-let countdownStart = 0;
-let countdownTime = 0;
-let lastServerRemaining = null;
-let lastSignalIdentity = "";
-let countdownInitialized = false;
 
 
 // ============================================
@@ -28,7 +23,7 @@ async function updateSignalStatus() {
 
         const data = await response.json();
 
-        syncCountdown(data.signal || {});
+        window.TrafficSignalClock?.sync(data.signal || {}, data.emergency || {});
 
         updateSignalSummary(data);
         updateOverallSignal(data);
@@ -39,86 +34,6 @@ async function updateSignalStatus() {
         console.error("Signal status update error:", error);
 
     }
-}
-
-
-// ============================================
-// COUNTDOWN SYNCHRONIZATION
-// ============================================
-
-function syncCountdown(signal) {
-
-    const serverRemaining = Number(signal.remaining);
-
-    if (!Number.isFinite(serverRemaining)) {
-        return;
-    }
-
-    const identity = [
-        signal.approach,
-        signal.mode,
-        signal.duration
-    ].join("-");
-
-    const now = Date.now();
-
-    // First load or a new signal phase
-    if (
-        !countdownInitialized ||
-        identity !== lastSignalIdentity
-    ) {
-
-        countdownTime = serverRemaining;
-        countdownStart = now;
-
-        lastSignalIdentity = identity;
-        lastServerRemaining = serverRemaining;
-
-        countdownInitialized = true;
-
-        return;
-    }
-
-    // Calculate locally displayed remaining time
-    const elapsed = Math.floor(
-        (now - countdownStart) / 1000
-    );
-
-    const displayedRemaining = Math.max(
-        0,
-        countdownTime - elapsed
-    );
-
-    // Synchronize when the server reports a lower value.
-    // Do not reset upward just because an API response
-    // repeats an older countdown value.
-
-    if (serverRemaining < displayedRemaining) {
-
-        countdownTime = serverRemaining;
-        countdownStart = now;
-
-    }
-
-    lastServerRemaining = serverRemaining;
-}
-
-
-// ============================================
-// GET SMOOTH COUNTDOWN VALUE
-// ============================================
-
-function getRemainingTime() {
-
-    if (!countdownInitialized) {
-        return "--";
-    }
-
-    const elapsed = Math.floor(
-        (Date.now() - countdownStart) / 1000
-    );
-
-    return Math.max(0, countdownTime - elapsed);
 }
 
 
@@ -145,24 +60,15 @@ function updateSignalSummary(data) {
 
     const signal = data.signal || {};
 
-    setText(
-        "signal-road",
-        signal.approach || "--"
-    );
+    const activeApproach = signal.phase === "all_red"
+        ? "ALL RED"
+        : signal.approach || signal.transition_target || "--";
+    setText("signal-road", activeApproach);
+    setText("signal-map-road", activeApproach);
 
     setText(
         "signal-mode",
-        String(signal.mode || "--").toUpperCase()
-    );
-
-    setText(
-        "signal-duration",
-        signal.duration ?? "--"
-    );
-
-    setText(
-        "signal-remaining",
-        getRemainingTime()
+        `${String(signal.mode || "--").toUpperCase()}${signal.phase && signal.phase !== "green" ? ` / ${signal.phase.toUpperCase()}` : ""}`
     );
 
 }
@@ -191,29 +97,21 @@ function updateOverallSignal(data) {
             return;
         }
 
-        let signalColor = "RED";
-
-        if (signal.approach === road) {
-            signalColor = "GREEN";
-        }
-
-        if (
-            emergency.active &&
-            emergency.approach === road
-        ) {
-            signalColor = "GREEN";
-        }
+        const phase = signal.phase || "green";
+        const signalColor = signal.approach === road && phase === "green"
+            ? "GREEN"
+            : signal.approach === road && phase === "yellow" ? "YELLOW" : "RED";
 
         setText(
             `overall-${roadKey}-signal`,
             signalColor
         );
 
+        const remainingLabel = window.TrafficSignalClock?.waitLabel(road) || "--";
+
         setText(
             `overall-${roadKey}-remaining`,
-            signal.approach === road
-                ? getRemainingTime()
-                : "--"
+            remainingLabel
         );
 
         const lights = card.querySelectorAll(
@@ -270,41 +168,15 @@ function updateApproachDensity(data) {
             (info.density || "Low").toUpperCase() + " DENSITY"
         );
 
-    }
-
-}
-
-
-// ============================================
-// SMOOTH COUNTDOWN DISPLAY
-// ============================================
-
-function refreshCountdownDisplay() {
-
-    if (!countdownInitialized) {
-        return;
-    }
-
-    const remaining = getRemainingTime();
-
-    setText("signal-remaining", remaining);
-
-    const activeRoad = lastSignalIdentity.split("-")[0];
-
-    ["North", "South", "East", "West"].forEach(road => {
-
-        const roadKey = road.toLowerCase();
-
-        if (activeRoad === road) {
-
-            setText(
-                `overall-${roadKey}-remaining`,
-                remaining
-            );
-
+        const densityDot = document.getElementById(`ss-${roadKey}-dot`);
+        if (densityDot) {
+            densityDot.classList.remove("dot-low", "dot-medium", "dot-high");
+            densityDot.classList.add(`dot-${String(info.density || "low").toLowerCase()}`);
         }
 
-    });
+        setText(`ss-${roadKey}-wait`, window.TrafficSignalClock?.waitLabel(road) || "Pending");
+
+    }
 
 }
 
@@ -317,6 +189,3 @@ function refreshCountdownDisplay() {
 updateSignalStatus();
 
 setInterval(updateSignalStatus, 1000);
-
-// Update the displayed countdown smoothly.
-setInterval(refreshCountdownDisplay, 100);

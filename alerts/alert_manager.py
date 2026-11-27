@@ -1,40 +1,60 @@
-import datetime
 from db import db_operations
 
 
 CONGESTION_ALERT_LEVEL = "High"
-ALERT_COOLDOWN_SECONDS = 30
-
-_last_alert_time = {}
-
-
-def _cooldown_ok(key):
-    now = datetime.datetime.now()
-
-    last = _last_alert_time.get(key)
-
-    if last is None or (now - last).total_seconds() >= ALERT_COOLDOWN_SECONDS:
-        _last_alert_time[key] = now
-        return True
-
-    return False
+_predicted_alert_keys = {}
+_active_alert_keys = set()
 
 
 def check_congestion(approach, density_level, total_count):
-    if (
-        density_level == CONGESTION_ALERT_LEVEL
-        and _cooldown_ok(f"congestion_{approach}")
-    ):
+    key = f"congestion:{approach}"
+    if density_level == CONGESTION_ALERT_LEVEL:
         details = f"{total_count} vehicles detected on {approach}"
-
-        db_operations.insert_alert(
-            "congestion",
-            "High",
-            approach,
-            details
-        )
-
+        if key not in _active_alert_keys:
+            db_operations.activate_alert(
+                key,
+                "congestion",
+                "High",
+                approach,
+                details
+            )
+            _active_alert_keys.add(key)
         print(f"[ALERT] Congestion on {approach}: {details}")
+    else:
+        db_operations.resolve_alert(key)
+        _active_alert_keys.discard(key)
+
+
+def check_predicted_congestion(forecast):
+    approach = forecast["approach"]
+    if forecast.get("status") != "predicted":
+        return
+    if forecast.get("expected_congestion"):
+        key = f"predicted:{approach}:{forecast['target_at']}"
+        previous = _predicted_alert_keys.get(approach)
+        if previous and previous != key:
+            db_operations.resolve_alert(previous)
+        _predicted_alert_keys[approach] = key
+        if key not in _active_alert_keys:
+            db_operations.activate_alert(
+                key,
+                "predicted_congestion",
+                "High",
+                approach,
+                f"Historical traffic samples predict high density at {forecast['target_at']} "
+                f"({forecast['sample_days']} matching days)."
+            )
+            _active_alert_keys.add(key)
+    else:
+        resolve_predicted_congestion(approach)
+
+
+def resolve_predicted_congestion(approach):
+    key = _predicted_alert_keys.pop(approach, None)
+    if key:
+        db_operations.resolve_alert(key)
+        _active_alert_keys.discard(key)
+    db_operations.resolve_predicted_alerts(approach)
 
 
 def raise_emergency_alert(vehicle_type, approach, confidence):
@@ -43,11 +63,21 @@ def raise_emergency_alert(vehicle_type, approach, confidence):
         f"(confidence {confidence:.2f})"
     )
 
-    db_operations.insert_alert(
-        "emergency",
-        "Critical",
-        approach,
-        details
-    )
+    key = f"emergency:{approach}"
+    if key not in _active_alert_keys:
+        db_operations.activate_alert(
+            key,
+            "emergency",
+            "Critical",
+            approach,
+            details
+        )
+        _active_alert_keys.add(key)
 
     print(f"[ALERT] Emergency: {details}")
+
+
+def resolve_emergency_alert(approach):
+    key = f"emergency:{approach}"
+    db_operations.resolve_alert(key)
+    _active_alert_keys.discard(key)

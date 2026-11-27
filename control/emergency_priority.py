@@ -59,6 +59,20 @@ class EmergencyPriorityManager:
             >= self.missed_detection_limit
         )
 
+    def clear_priority_if_gone(self, detection):
+        """Apply the configured missed-frame grace period to one sample."""
+        if not self.active_event:
+            return False
+
+        if detection:
+            self.reset_detection_count()
+            return False
+
+        if self.register_missed_detection():
+            self.clear_priority()
+            return True
+        return False
+
     def clear_priority(self):
 
         if not self.active_event:

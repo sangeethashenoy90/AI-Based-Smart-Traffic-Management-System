@@ -1,91 +1,11 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Alerts - TrafficVision AI</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-</head>
-
-<body class="trafficvision-page">
-
-<header class="main-header">
-    <div class="header-brand">
-        <div class="brand-icon">🚦</div>
-        <div>
-            <h1>TRAFFICVISION <span>AI</span></h1>
-            <p>TRAFFIC ALERTS & EMERGENCY NOTIFICATIONS</p>
-        </div>
-    </div>
-
-    <button id="theme-toggle" class="theme-toggle" type="button">
-    ☀️ Light Mode
-</button>
-
-    <div class="header-status">
-        <span class="status-badge emergency">🚨 EMERGENCY MONITORING</span>
-    </div>
-</header>
-
-<nav class="dashboard-nav">
-    <a href="/" class="nav-item"><span>◈</span> Dashboard</a>
-    <a href="/signal-status" class="nav-item"><span>🚦</span> Signal Status</a>
-    <a href="/alerts" class="nav-item active"><span>⚠</span> Alerts</a>
-    <a href="/reports" class="nav-item"><span>▣</span> Reports</a>
-</nav>
-
-<main class="dashboard">
-
-    
-
-
-    <!-- ALERT FILTER BUTTONS -->
-    <div class="alert-filter-buttons">
-
-        <button class="alert-filter-btn active"
-                id="emergency-btn"
-                onclick="showAlertCategory('emergency')">
-            🚨 Emergency Alerts
-        </button>
-
-        <button class="alert-filter-btn"
-                id="congestion-btn"
-                onclick="showAlertCategory('congestion')">
-            🚦 Congestion Alerts
-        </button>
-
-    </div>
-
-    <section class="dashboard-section alert-category-section" id="emergency-section">
-        <div class="section-heading">
-            <div>
-                <div class="section-kicker emergency-kicker">PRIORITY SYSTEM</div>
-                <h2>Emergency Alerts</h2>
-            </div>
-        </div>
-
-        <div id="emergency-alerts" class="alerts-grid">
-            <p class="alert-empty">Loading emergency alerts...</p>
-        </div>
-    </section>
-
-    <section class="dashboard-section alert-category-section" id="congestion-section" style="display: none;">
-        <div class="section-heading">
-            <div>
-                <div class="section-kicker">TRAFFIC MONITORING</div>
-                <h2>Congestion Alerts</h2>
-            </div>
-        </div>
-
-        <div id="congestion-alerts" class="alerts-grid">
-            <p class="alert-empty">Loading congestion alerts...</p>
-        </div>
-    </section>
-
-</main>
-
-<script src="{{ url_for('static', filename='js/alerts.js') }}"></script>
-<script src="{{ url_for('static', filename='js/theme.js') }}"></script>
-
-</body>
-</html>
+{% extends "base.html" %}
+{% block title %}Emergency monitoring | TrafficVision{% endblock %}
+{% block breadcrumb %}Emergency monitoring{% endblock %}
+{% block content %}
+<section class="page-intro"><div><p class="eyebrow">INCIDENT AWARENESS</p><h1>Emergency monitoring<span class="title-period">.</span></h1><p>Priority detections and congestion alerts recorded by the live control system.</p></div><span class="live-badge"><i></i> AUTO-REFRESHING</span></section>
+<section class="alert-overview-grid"><article class="surface-card alert-overview-card emergency-overview"><span class="metric-icon"><svg><use href="#icon-alert"/></svg></span><div><strong>Emergency priority</strong><p>Ambulance, fire truck, and police vehicle alerts</p></div><span class="overview-mark">01</span></article><article class="surface-card alert-overview-card congestion-overview"><span class="metric-icon"><svg><use href="#icon-pulse"/></svg></span><div><strong>Traffic conditions</strong><p>Measured congestion and historical predictions</p></div><span class="overview-mark">02</span></article></section>
+<div class="alert-filter-bar"><div class="alert-filter-buttons" role="tablist" aria-label="Alert type"><button class="alert-filter-btn active" id="emergency-btn" role="tab" aria-selected="true" type="button" onclick="showAlertCategory('emergency')"><svg><use href="#icon-alert"/></svg> Emergency events</button><button class="alert-filter-btn" id="congestion-btn" role="tab" aria-selected="false" type="button" onclick="showAlertCategory('congestion')"><svg><use href="#icon-pulse"/></svg> Congestion alerts</button></div><span class="data-refresh-label">Most recent first · timestamps from MySQL</span></div>
+<section class="surface-card alert-category-section" id="emergency-section"><header class="section-head"><div><p class="eyebrow">PRIORITY RESPONSE LOG</p><h2>Emergency vehicle events</h2><p class="section-subtitle">Detection severity, approach and recorded event time</p></div><span class="metric-source-tag">RECORDED</span></header><div id="emergency-alerts" class="alerts-grid"><p class="alert-empty">Loading emergency alerts…</p></div></section>
+<section class="surface-card alert-category-section" id="congestion-section" hidden><header class="section-head"><div><p class="eyebrow">NETWORK CONDITIONS</p><h2>Congestion alerts</h2><p class="section-subtitle">Measured congestion events and forecast-based warnings</p></div><span class="metric-source-tag">OBSERVED + PREDICTED</span></header><div id="congestion-alerts" class="alerts-grid"><p class="alert-empty">Loading congestion alerts…</p></div></section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/alerts.js', v=5) }}" defer></script>{% endblock %}

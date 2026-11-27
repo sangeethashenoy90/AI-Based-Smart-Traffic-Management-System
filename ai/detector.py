@@ -1,8 +1,10 @@
 from ultralytics import YOLO
+from threading import Lock
 
-# Load the pretrained YOLOv8 nano model
-# It will download yolov8n.pt automatically the first time.
-model = YOLO("yolov8n.pt")
+# Load the pretrained YOLOv11 nano model
+# The selected YOLO11 weights are stored locally in the project root.
+model = YOLO("yolo11n.pt")
+_model_lock = Lock()
 
 # Vehicle classes available in the COCO dataset
 VEHICLE_CLASSES = {"car", "bus", "truck", "motorcycle"}
@@ -11,7 +13,7 @@ VEHICLE_CLASSES = {"car", "bus", "truck", "motorcycle"}
 CONFIDENCE_THRESHOLD = 0.4
 
 
-def detect_vehicles(frame):
+def detect_vehicles(frame, imgsz=320):
     """
     Detect vehicles in a single video frame.
 
@@ -22,11 +24,15 @@ def detect_vehicles(frame):
         - bounding box
     """
 
-    results = model(
-    frame,
-    imgsz=320,
-    verbose=False
-    )[0]
+    # The same YOLO object is shared by the four approach workers. Ultralytics
+    # prediction mutates internal predictor state, so serialize calls to keep
+    # each result associated with the frame that was submitted.
+    with _model_lock:
+        results = model(
+            frame,
+            imgsz=imgsz,
+            verbose=False
+        )[0]
 
     detections = []
 

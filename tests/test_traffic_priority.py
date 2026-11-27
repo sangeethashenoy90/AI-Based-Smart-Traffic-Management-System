@@ -1,4 +1,5 @@
 import pytest
+import time
 
 from control.traffic_priority import TrafficPriorityManager
 
@@ -98,3 +99,31 @@ def test_decision_contains_explanation(manager):
     assert "reason" in result
     assert "score" in result
     assert "vehicles" in result
+
+
+def test_overdue_approach_gets_fairness_priority(manager):
+    manager.max_wait_seconds = 60
+    manager.last_served["West"] = time.monotonic() - 90
+    data = {
+        "North": {"total": 50, "density": "High"},
+        "South": {"total": 10, "density": "Medium"},
+        "East": {"total": 4, "density": "Low"},
+        "West": {"total": 0, "density": "Low"},
+    }
+    result = manager.select_approach(data, exclude_approach="East")
+    assert result["approach"] == "West"
+    assert result["mode"] == "fairness"
+
+
+def test_overdue_selection_prefers_live_demand_when_multiple_roads_are_overdue(manager):
+    manager.max_wait_seconds = 60
+    old = time.monotonic() - 90
+    for approach in ("North", "South", "East", "West"):
+        manager.last_served[approach] = old
+    data = {
+        "North": {"control_count": 4, "density": "Low"},
+        "South": {"control_count": 15, "density": "High"},
+        "East": {"control_count": 9, "density": "High"},
+        "West": {"control_count": 12, "density": "High"},
+    }
+    assert manager.select_approach(data)["approach"] == "South"

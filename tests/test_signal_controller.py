@@ -41,3 +41,18 @@ def test_manual_override():
     assert result["approach"] == "Approach A"
     assert result["duration"] == 30
     assert result["mode"] == "manual"
+
+
+def test_prediction_and_queue_raise_green_without_crossing_limits():
+    controller = SignalController()
+    settings = {
+        "min_green_seconds": 10,
+        "max_green_seconds": 45,
+        "green_seconds": {"Low": 15, "Medium": 25, "High": 40},
+        "queue_bonus_seconds_per_vehicle": 2,
+    }
+    duration = controller.calculate_green_duration(
+        "Low", vehicle_count=20, predicted_density="High", settings=settings,
+        density_thresholds={"low_max": 3, "medium_max": 7}
+    )
+    assert duration == 45

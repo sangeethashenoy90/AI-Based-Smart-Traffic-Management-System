@@ -1,30 +1,22 @@
-// TrafficVision AI - Light/Dark Theme Toggle
+(function () {
+    const root = document.documentElement;
+    const button = document.getElementById("theme-toggle");
+    const label = button?.querySelector(".theme-toggle-label");
 
-document.addEventListener("DOMContentLoaded", function () {
-    const savedTheme = localStorage.getItem("trafficvision-theme") || "dark";
-
-    document.body.setAttribute("data-theme", savedTheme);
-
-    const themeButton = document.getElementById("theme-toggle");
-
-    if (themeButton) {
-        updateButton();
-
-        themeButton.addEventListener("click", function () {
-            const currentTheme = document.body.getAttribute("data-theme");
-            const newTheme = currentTheme === "dark" ? "light" : "dark";
-
-            document.body.setAttribute("data-theme", newTheme);
-            localStorage.setItem("trafficvision-theme", newTheme);
-
-            updateButton();
-        });
+    function apply(theme, persist = false) {
+        const selected = theme === "light" ? "light" : "dark";
+        root.dataset.theme = selected;
+        if (persist) {
+            try { localStorage.setItem("trafficvision-theme", selected); } catch (error) {}
+        }
+        if (label) label.textContent = selected === "dark" ? "Light appearance" : "Dark appearance";
+        if (button) button.setAttribute("aria-label", `Switch to ${selected === "dark" ? "light" : "dark"} appearance`);
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.content = selected === "dark" ? "#0a1220" : "#f1f4f8";
+        document.dispatchEvent(new CustomEvent("trafficvision:themechange", { detail: { theme: selected } }));
     }
 
-    function updateButton() {
-        const currentTheme = document.body.getAttribute("data-theme");
-
-        themeButton.textContent =
-            currentTheme === "dark" ? "☀️ Light Mode" : "🌙 Dark Mode";
-    }
-});
+    try { apply(localStorage.getItem("trafficvision-theme") || root.dataset.theme || "dark"); }
+    catch (error) { apply(root.dataset.theme || "dark"); }
+    button?.addEventListener("click", () => apply(root.dataset.theme === "dark" ? "light" : "dark", true));
+}());

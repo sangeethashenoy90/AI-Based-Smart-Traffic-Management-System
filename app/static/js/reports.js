@@ -348,7 +348,10 @@ async function loadReport() {
             emergencies,
 
             emergencyTotal,
-            congestionTotal
+            congestionTotal,
+            densityByApproach: data.density_by_approach || [],
+            signalSummary: data.signal_summary || [],
+            emergencyDuration: data.emergency_duration || {}
 
         };
 
@@ -376,6 +379,7 @@ async function loadReport() {
         drawEmergencyChart(emergencies);
 
         updateVehicleTable(vehicles);
+        renderOperationsSummary(data);
 
         exportButton.disabled = false;
 
@@ -390,6 +394,36 @@ async function loadReport() {
 
     }
 
+}
+
+function renderOperationsSummary(data) {
+    const summary = document.getElementById("report-summary");
+    let section = document.getElementById("operations-summary");
+    if (!section) {
+        section = document.createElement("div");
+        section.id = "operations-summary";
+        section.className = "report-period";
+        summary.insertAdjacentElement("afterend", section);
+    }
+    section.replaceChildren();
+    const title = document.createElement("strong");
+    title.textContent = "Operations summary";
+    section.appendChild(title);
+    const rows = [];
+    (data.density_by_approach || []).forEach(item => rows.push(
+        `${item.approach} density ${item.density_level}: ${Number(item.avg_vehicles || 0).toFixed(1)} vehicles on average across ${item.samples} samples`
+    ));
+    (data.signal_summary || []).forEach(item => rows.push(
+        `${item.approach} ${item.mode}: ${item.phases} phases, ${Number(item.avg_green_seconds || 0).toFixed(1)}s average green`
+    ));
+    const emergency = data.emergency_duration || {};
+    rows.push(`Completed emergency priorities: ${emergency.completed_events || 0}; average duration: ${Number(emergency.avg_duration_seconds || 0).toFixed(1)}s`);
+    if (rows.length === 1 && !Number(emergency.completed_events)) rows.push("No operational records for this period.");
+    rows.forEach(text => {
+        const line = document.createElement("span");
+        line.textContent = text;
+        section.appendChild(line);
+    });
 }
 
 
@@ -1046,6 +1080,22 @@ function exportReportCsv() {
         "Total Congestion Alerts",
         lastReport.congestionTotal
     ]);
+
+    rows.push([]);
+    rows.push(["DENSITY BY APPROACH"]);
+    rows.push(["Approach", "Density", "Average vehicles", "Samples"]);
+    lastReport.densityByApproach.forEach(item => rows.push([
+        item.approach, item.density_level, item.avg_vehicles, item.samples
+    ]));
+    rows.push([]);
+    rows.push(["SIGNAL TIMING"]);
+    rows.push(["Approach", "Mode", "Phases", "Average green seconds"]);
+    lastReport.signalSummary.forEach(item => rows.push([
+        item.approach, item.mode, item.phases, item.avg_green_seconds
+    ]));
+    rows.push([]);
+    rows.push(["Completed emergency priorities", lastReport.emergencyDuration.completed_events || 0]);
+    rows.push(["Average emergency priority seconds", lastReport.emergencyDuration.avg_duration_seconds || 0]);
 
     const csv = rows.map(row =>
 

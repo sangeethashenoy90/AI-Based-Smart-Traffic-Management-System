@@ -20,13 +20,17 @@ async function loadAlerts(alertType, containerId) {
 
     try {
 
-        const response = await fetch(`/api/alerts/${alertType}`);
+        const requestType = alertType === "congestion" ? "all" : alertType;
+        const response = await fetch(`/api/alerts/${requestType}`);
 
         if (!response.ok) {
             throw new Error("Failed to fetch alerts");
         }
 
-        const alerts = await response.json();
+        const allAlerts = await response.json();
+        const alerts = alertType === "congestion"
+            ? allAlerts.filter(alert => ["congestion", "predicted_congestion"].includes(alert.alert_type))
+            : allAlerts.filter(alert => alert.alert_type === alertType);
 
         container.innerHTML = "";
 
@@ -41,13 +45,22 @@ async function loadAlerts(alertType, containerId) {
 
             card.className = `alert-card ${severityClass(alert.severity)}`;
 
-            card.innerHTML = `
-                <h3>${(alert.alert_type || "").toUpperCase()}</h3>
-                <p><strong>Severity:</strong> ${alert.severity || "--"}</p>
-                <p><strong>Approach:</strong> ${alert.approach || "N/A"}</p>
-                <p><strong>Details:</strong> ${alert.details || "--"}</p>
-                <p><strong>Time:</strong> ${alert.created_at || "--"}</p>
-            `;
+            const title = document.createElement("h3");
+            title.textContent = String(alert.alert_type || "Alert").toUpperCase();
+            card.appendChild(title);
+
+            [
+                ["Severity", alert.severity || "--"],
+                ["Approach", alert.approach || "N/A"],
+                ["Details", alert.details || "--"],
+                ["Time", alert.created_at || "--"]
+            ].forEach(([label, value]) => {
+                const detail = document.createElement("p");
+                const strong = document.createElement("strong");
+                strong.textContent = `${label}: `;
+                detail.append(strong, document.createTextNode(value));
+                card.appendChild(detail);
+            });
 
             container.appendChild(card);
         });
@@ -84,19 +97,23 @@ function showAlertCategory(category) {
 
     if (category === "emergency") {
 
-        emergencySection.style.display = "block";
-        congestionSection.style.display = "none";
+        emergencySection.hidden = false;
+        congestionSection.hidden = true;
 
         emergencyBtn.classList.add("active");
         congestionBtn.classList.remove("active");
+        emergencyBtn.setAttribute("aria-selected", "true");
+        congestionBtn.setAttribute("aria-selected", "false");
 
     } else {
 
-        emergencySection.style.display = "none";
-        congestionSection.style.display = "block";
+        emergencySection.hidden = true;
+        congestionSection.hidden = false;
 
         congestionBtn.classList.add("active");
         emergencyBtn.classList.remove("active");
+        emergencyBtn.setAttribute("aria-selected", "false");
+        congestionBtn.setAttribute("aria-selected", "true");
 
     }
 }

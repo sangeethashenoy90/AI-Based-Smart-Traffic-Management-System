@@ -26,7 +26,7 @@ class TrafficPriorityManager:
     - Emergency priority
     """
 
-    def __init__(self):
+    def __init__(self, max_wait_seconds=120, vehicle_weight=VEHICLE_WEIGHT):
 
         self.last_served = {
             approach: time.monotonic()
@@ -34,6 +34,8 @@ class TrafficPriorityManager:
         }
 
         self.last_selected = None
+        self.max_wait_seconds = max_wait_seconds
+        self.vehicle_weight = vehicle_weight
 
     def calculate_priority_score(
         self,
@@ -46,7 +48,7 @@ class TrafficPriorityManager:
         """
 
         vehicle_score = (
-            max(0, vehicle_count) * VEHICLE_WEIGHT
+            max(0, vehicle_count) * self.vehicle_weight
         )
 
         density_score = DENSITY_SCORES.get(
@@ -71,7 +73,8 @@ class TrafficPriorityManager:
         self,
         traffic_data,
         emergency=None,
-        exclude_approach=None
+        exclude_approach=None,
+        exclude_approaches=None
     ):
         """
         Select the highest-priority approach.
@@ -141,21 +144,28 @@ class TrafficPriorityManager:
 
         scores = {}
 
+        excluded = set(exclude_approaches or ())
+        if exclude_approach is not None:
+            excluded.add(exclude_approach)
         eligible_approaches = [
             approach
             for approach in APPROACHES
-            if approach != exclude_approach
+            if approach not in excluded
         ]
 
         # Fallback: consider all roads if none are eligible.
         if not eligible_approaches:
-            eligible_approaches = APPROACHES
+            eligible_approaches = [
+                approach for approach in APPROACHES
+                if approach != exclude_approach
+            ] or list(APPROACHES)
+            excluded = {exclude_approach} if exclude_approach else set()
 
         for approach in eligible_approaches:
 
             # Avoid giving consecutive green signals
             # to the same road when other roads exist.
-            if approach == exclude_approach:
+            if approach in excluded:
                 continue
 
             data = traffic_data.get(
@@ -165,13 +175,14 @@ class TrafficPriorityManager:
 
             vehicle_count = max(
                 0,
-                int(data.get("total", 0))
+                int(data.get("control_count", data.get("demand_count", data.get("total", 0))))
             )
 
-            density = data.get(
-                "density",
-                "Low"
-            )
+            measured_density = data.get("density", "Low")
+            density = measured_density
+            predicted = data.get("predicted_density")
+            if predicted in DENSITY_SCORES and DENSITY_SCORES[predicted] > DENSITY_SCORES.get(density, 0):
+                density = predicted
 
             waiting_time = max(
                 0,
@@ -189,6 +200,8 @@ class TrafficPriorityManager:
                 "score": score,
                 "vehicles": vehicle_count,
                 "density": density,
+                "measured_density": measured_density,
+                "predicted_density": predicted,
                 "waiting_time": round(
                     waiting_time,
                     2
@@ -198,6 +211,38 @@ class TrafficPriorityManager:
         # ----------------------------------
         # 3. Select highest priority road
         # ----------------------------------
+
+        overdue = [
+            approach for approach, data in scores.items()
+            if data["waiting_time"] >= self.max_wait_seconds
+        ]
+        if overdue:
+            selected = max(
+                overdue,
+                key=lambda approach: (
+                    scores[approach]["score"],
+                    scores[approach]["waiting_time"],
+                    -APPROACHES.index(approach)
+                )
+            )
+            selected_data = scores[selected]
+            reason = (
+                f"{selected} selected from overdue approaches because it exceeded "
+                f"the maximum wait threshold. Among overdue approaches it had the "
+                f"highest demand priority score. {selected_data['vehicles']} smoothed demand vehicles, "
+                f"{selected_data['measured_density']} measured density, "
+                f"{selected_data['waiting_time']}s since last service."
+            )
+            self.last_selected = selected
+            return {
+                "approach": selected,
+                "mode": "fairness",
+                "score": selected_data["score"],
+                "vehicles": selected_data["vehicles"],
+                "density": selected_data["density"],
+                "waiting_time": selected_data["waiting_time"],
+                "reason": reason
+            }
 
         highest_score = max(
             data["score"]
@@ -233,11 +278,17 @@ class TrafficPriorityManager:
         # 5. Explain the decision
         # ----------------------------------
 
+        prediction_note = (
+            f" Historical forecast raises density to {selected_data['predicted_density']}."
+            if selected_data["predicted_density"] in DENSITY_SCORES
+            and DENSITY_SCORES[selected_data["predicted_density"]] > DENSITY_SCORES.get(selected_data["measured_density"], 0)
+            else ""
+        )
         reason = (
-            f"{selected} selected with the "
-            f"highest priority score. "
-            f"{selected_data['vehicles']} vehicles, "
-            f"{selected_data['density']} density."
+            f"{selected} selected with the highest priority score. "
+            f"{selected_data['vehicles']} smoothed demand vehicles, "
+            f"measured {selected_data['measured_density']} density."
+            f"{prediction_note}"
         )
 
         return {

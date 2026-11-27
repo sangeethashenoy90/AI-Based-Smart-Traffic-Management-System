@@ -1,5 +1,56 @@
+# Virtual environment
 venv/
+.venv/
+env/
+
+# Python cache
 __pycache__/
-*.pyc
+*.py[cod]
+*.pyo
+
+# Environment variables and secrets
 .env
-yolov8n.pt
+.env.*
+!.env.example
+
+# YOLO model weights
+*.pt
+
+# Dataset files
+data/emergency_frames/
+data/emergency_frames_model3/
+data/emergency_frames_new/
+data/emergency_videos/
+data/traffic_videos/
+data/*.zip
+
+# Database backups and exports
+*_backup.sql
+*_backup*.sql
+*.dump
+*.bak
+
+# Generated YOLO files
+runs/
+
+# Generated reports and output files
+reports/*
+!reports/*.py
+!reports/__init__.py
+
+# Python testing cache
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Log files
+*.log
+
+# IDE and editor files
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini

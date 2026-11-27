@@ -44,12 +44,6 @@ def detect_emergency_vehicle(frame=None, approach=None):
 
         confidence = float(box.conf[0])
 
-        print(
-            f"[EMERGENCY TEST] Class: {class_name}, "
-            f"Confidence: {confidence:.2f}, "
-            f"Approach: {approach}"
-        )
-
         if class_name in EMERGENCY_CLASSES:
 
             if (

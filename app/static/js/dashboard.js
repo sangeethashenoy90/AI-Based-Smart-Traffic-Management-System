@@ -1,1402 +1,446 @@
-/* =========================================================
-   TRAFFICVISION AI - DASHBOARD
-   ========================================================= */
-
-let previousEmergencyActive = false;
-
 let previousEmergencyEventId = null;
-
 let emergencyAudioContext = null;
 
-// Live signal countdown
-let liveCountdownApproach = null;
-let liveCountdownValue = null;
-let liveEmergencyHold = false;
+function setText(id, value) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = value;
+}
 
-
-/* =========================================================
-   EMERGENCY SIREN
-   ========================================================= */
 function playEmergencyNotification() {
-
     try {
-
-        if (!emergencyAudioContext) {
-
-            emergencyAudioContext = new (
-                window.AudioContext ||
-                window.webkitAudioContext
-            )();
-        }
-
-        const ctx = emergencyAudioContext;
-
-        if (ctx.state === "suspended") {
-            ctx.resume();
-        }
-
-        const oscillator =
-            ctx.createOscillator();
-
-        const gain =
-            ctx.createGain();
-
-        oscillator.type = "sine";
-
-        const now =
-            ctx.currentTime;
-
-        // Short notification tone
-        oscillator.frequency.setValueAtTime(
-            880,
-            now
-        );
-
-        oscillator.frequency.setValueAtTime(
-            660,
-            now + 0.12
-        );
-
-        gain.gain.setValueAtTime(
-            0,
-            now
-        );
-
-        gain.gain.linearRampToValueAtTime(
-            1.0,
-            now + 0.02
-        );
-
-        gain.gain.linearRampToValueAtTime(
-            0,
-            now + 0.25
-        );
-
+        emergencyAudioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+        const context = emergencyAudioContext;
+        if (context.state === "suspended") context.resume();
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        const now = context.currentTime;
+        oscillator.frequency.setValueAtTime(880, now);
+        oscillator.frequency.setValueAtTime(660, now + 0.12);
+        gain.gain.setValueAtTime(0, now);
+        gain.gain.linearRampToValueAtTime(0.7, now + 0.02);
+        gain.gain.linearRampToValueAtTime(0, now + 0.25);
         oscillator.connect(gain);
-        gain.connect(ctx.destination);
-
+        gain.connect(context.destination);
         oscillator.start(now);
-
-        oscillator.stop(
-            now + 0.25
-        );
-
+        oscillator.stop(now + 0.25);
     } catch (error) {
-
-        console.error(
-            "Unable to play notification sound:",
-            error
-        );
+        console.error("Unable to play emergency notification:", error);
     }
 }
-
-/* =========================================================
-   SHOW EMERGENCY POPUP
-   ========================================================= */
-
-function showEmergencyPopup(emergency) {
-
-    const popup = document.getElementById(
-        "emergency-popup"
-    );
-
-    const text = document.getElementById(
-        "emergency-popup-text"
-    );
-
-    if (!popup || !text) {
-        return;
-    }
-
-    const vehicleType =
-        emergency.vehicle_type || "Emergency vehicle";
-
-    const approach =
-        emergency.approach || "Unknown";
-
-    text.innerText =
-        `${vehicleType.toUpperCase()} detected on ${approach}. Emergency priority activated.`;
-
-    popup.classList.remove("hidden");
-
-    console.log("EMERGENCY POPUP DISPLAYED");
-}
-
-
-/* =========================================================
-   DISMISS EMERGENCY
-   ========================================================= */
 
 function dismissEmergencyPopup() {
-
-    const popup = document.getElementById(
-        "emergency-popup"
-    );
-
-    if (popup) {
-        popup.classList.add("hidden");
-    }
-
-
-    if (emergencyAudioContext) {
-
-        try {
-            emergencyAudioContext.close();
-        } catch (error) {
-            // Audio context may already be closed.
-        }
-
-        emergencyAudioContext = null;
-    }
+    document.getElementById("emergency-popup")?.classList.add("hidden");
 }
 
-
-/* =========================================================
-   EMERGENCY TRANSITION
-   ========================================================= */
 function checkEmergencyTransition(data) {
     const emergency = data.emergency || {};
-    const isActive = Boolean(emergency.active);
-    console.log("[POPUP DEBUG]", emergency);
-
-
-    if (!isActive) {
-        if (previousEmergencyActive) {
-            dismissEmergencyPopup();
-        }
-
-        previousEmergencyActive = false;
+    const popup = document.getElementById("emergency-popup");
+    if (!emergency.active) {
         previousEmergencyEventId = null;
+        popup?.classList.add("hidden");
         return;
     }
-
-    const eventKey = emergency.event_id
-        ? String(emergency.event_id)
-        : `${emergency.vehicle_type}-${emergency.approach}`;
-
-    if (eventKey !== previousEmergencyEventId) {
-        showEmergencyPopup(emergency);
+    const key = emergency.event_id ? String(emergency.event_id) : `${emergency.vehicle_type}-${emergency.approach}`;
+    if (key !== previousEmergencyEventId) {
+        setText("emergency-popup-text", `${String(emergency.vehicle_type || "Emergency vehicle").toUpperCase()} detected on ${emergency.approach || "an unknown"} approach. Signal priority is active.`);
+        popup?.classList.remove("hidden");
         playEmergencyNotification();
-        previousEmergencyEventId = eventKey;
+        previousEmergencyEventId = key;
     }
-
-    previousEmergencyActive = true;
 }
-/* =========================================================
-   TOP STATISTICS
-   ========================================================= */
 
 function updateTopStats(data) {
-
-    const approaches =
-        data.approaches || {};
-
-    const signal =
-        data.signal || {};
-
-    const emergency =
-        data.emergency || {};
-
-    let totalVehicles = 0;
-    let highDensityCount = 0;
-
-    for (
-        const info of Object.values(approaches)
-    ) {
-
-        const vehicleTotal =
-            Number(info.total) || 0;
-
-        totalVehicles += vehicleTotal;
-
-        if (
-            String(info.density || "").toLowerCase()
-            === "high"
-        ) {
-            highDensityCount++;
-        }
-    }
-
-
-    const totalElement =
-        document.getElementById(
-            "total-vehicles"
-        );
-
-    if (totalElement) {
-        totalElement.innerText =
-            totalVehicles;
-    }
-
-
-    const highDensityElement =
-        document.getElementById(
-            "high-density-roads"
-        );
-
-    if (highDensityElement) {
-        highDensityElement.innerText =
-            highDensityCount;
-    }
-
-
-    const signalElement =
-        document.getElementById(
-            "active-signal"
-        );
-
-    if (signalElement) {
-
-        signalElement.innerText =
-            signal.approach || "--";
-    }
-
-
-    const emergencyElement =
-        document.getElementById(
-            "emergency-status"
-        );
-
-    if (emergencyElement) {
-
-        emergencyElement.innerText =
-            emergency.active
-                ? `ACTIVE (${emergency.vehicle_type || "Emergency"})`
-                : "None";
-    }
+    const approaches = data.approaches || {};
+    const signal = data.signal || {};
+    const emergency = data.emergency || {};
+    const values = Object.values(approaches);
+    const total = values.reduce((sum, info) => sum + (Number(info.total) || 0), 0);
+    const high = values.filter(info => String(info.density).toLowerCase() === "high").length;
+    setText("total-vehicles", total);
+    setText("high-density-roads", high);
+    setText("high-traffic-summary", high);
+    setText("active-signal", signal.phase === "green"
+        ? signal.approach || "--"
+        : signal.transition_target ? `Transition to ${signal.transition_target}` : "All red");
+    setText("emergency-status", emergency.active ? `${String(emergency.vehicle_type || "Emergency").toUpperCase()} / ${emergency.approach || "--"}` : "Clear");
+    setText("signal-decision", signal.decision_reason || "Live adaptive decision");
 }
 
+function updateVehicleClasses(approaches) {
+    const root = document.getElementById("vehicle-type-summary");
+    if (!root) return;
+    const counts = {};
+    Object.values(approaches || {}).forEach(info => {
+        Object.entries(info.counts || {}).forEach(([kind, count]) => {
+            counts[kind] = (counts[kind] || 0) + (Number(count) || 0);
+        });
+    });
+    root.replaceChildren();
+    const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    if (!entries.length) {
+        const empty = document.createElement("span");
+        empty.className = "empty-inline";
+        empty.textContent = "No vehicles currently detected";
+        root.appendChild(empty);
+        return;
+    }
+    entries.forEach(([type, total]) => {
+        const item = document.createElement("span");
+        item.className = "classification-value";
+        const label = document.createElement("span");
+        label.textContent = type.replaceAll("_", " ");
+        const value = document.createElement("strong");
+        value.textContent = total;
+        item.append(label, value);
+        root.appendChild(item);
+    });
+}
 
-/* =========================================================
-   ROAD CARD UPDATE
-   ========================================================= */
+function updateSignalCard(road, signal, emergency) {
+    const key = road.toLowerCase();
+    const card = document.getElementById(`overall-${key}`);
+    const phase = signal.phase || "green";
+    const active = signal.approach === road && phase === "green";
+    const yellow = signal.approach === road && phase === "yellow";
+    const mode = active ? "GREEN" : yellow ? "YELLOW" : "RED";
+    const waiting = getWaitingLabel(road, signal, emergency);
+    setText(`overall-${key}-signal`, mode);
+    setText(`overall-${key}-remaining`, waiting);
+    if (!card) return;
+    card.querySelectorAll(".overall-light").forEach(light => light.classList.remove("active"));
+    card.querySelector(`.overall-light.${mode.toLowerCase()}`)?.classList.add("active");
+    card.classList.toggle("signal-active", active);
+    card.classList.toggle("emergency-active", emergency.active && emergency.approach === road);
+}
 
-function getGreenDuration(density) {
-    const durations = {
-        "Low": 15,
-        "Medium": 25,
-        "High": 40
-    };
+function updateCameraCard(road, info, signal, emergency) {
+    const key = road.toLowerCase();
+    const panel = document.getElementById(`${key}-camera-panel`);
+    const phase = signal.phase || "green";
+    const active = signal.approach === road && phase === "green";
+    const yellow = signal.approach === road && phase === "yellow";
+    const emergencyActive = emergency.active && emergency.approach === road;
+    setText(`${key}-count`, Number(info.total) || 0);
+    setText(`${key}-density`, info.density || "Low");
+    setText(`${key}-signal`, active ? "GREEN" : yellow ? "YELLOW" : "RED");
+    setText(`${key}-remaining`, getWaitingLabel(road, signal, emergency));
+    const status = document.getElementById(`${key}-traffic-status`);
+    const density = String(info.density || "Low").toLowerCase();
+    if (status) {
+        status.classList.remove("traffic-low", "traffic-medium", "traffic-high");
+        status.classList.add(`traffic-${density}`);
+        const label = status.querySelector("span");
+        if (label) label.textContent = `${density} traffic`;
+    }
+    const badge = document.getElementById(`${key}-feed-status`);
+    const feedType = document.getElementById(`${key}-feed-type`);
+    if (badge) {
+        const demo = Boolean(info.is_demo_feed);
+        const ageSeconds = info.last_updated
+            ? Math.max(0, (Date.now() - Date.parse(info.last_updated)) / 1000)
+            : Infinity;
+        const stale = ageSeconds > 10;
+        badge.classList.toggle("is-demo", demo && !stale);
+        badge.classList.toggle("is-stale", stale);
+        badge.textContent = stale
+            ? (Number.isFinite(ageSeconds) ? "Detection stale" : "Waiting for detections")
+            : demo ? "Demo feed" : "Live feed";
+        if (feedType) feedType.textContent = `${demo ? "DEMO" : "CAMERA"} · ${info.source_label || "source unavailable"}`;
+    }
+    const lanes = info.lane_counts;
+    setText(`${key}-lanes`, lanes
+        ? Object.entries(lanes).map(([name, count]) => `${name}: ${count} (${info.lane_density?.[name] || "--"})`).join(" / ") || "No vehicles in calibrated lanes"
+        : "Lane regions not calibrated; control demand uses a five-sample average of visible vehicles");
+    const flow = info.flow_counts || {};
+    const passageTotal = Object.values(flow).reduce((sum, count) => sum + (Number(count) || 0), 0);
+    setText(`${key}-flow`, `Passages since start: ${passageTotal}`);
+    if (!panel) return;
+    panel.querySelectorAll(".mini-light").forEach(light => light.classList.remove("active"));
+    panel.querySelector(`.mini-light.${active ? "green" : yellow ? "yellow" : "red"}`)?.classList.add("active");
+    panel.classList.toggle("signal-active", active);
+    panel.classList.toggle("emergency-active", emergencyActive);
+}
 
-    return durations[density] || 15;
+function getWaitingLabel(road, signal, emergency) {
+    return window.TrafficSignalClock?.waitLabel(road) || "--";
 }
 
 function updateRoadCards(data) {
-
-    const approaches =
-        data.approaches || {};
-
-    const signal =
-        data.signal || {};
-
-    const emergency =
-        data.emergency || {};
-
-
-    const roads = [
-        "North",
-        "South",
-        "East",
-        "West"
-    ];
-
-
-    roads.forEach(road => {
-
-        const info =
-            approaches[road];
-
-        if (!info) {
-            return;
-        }
-
-
-        const roadKey =
-            road.toLowerCase();
-
-
-        /* -----------------------------------------
-           VEHICLE COUNT
-           ----------------------------------------- */
-
-        const countElement =
-            document.getElementById(
-                `${roadKey}-count`
-            );
-
-        if (countElement) {
-
-            countElement.innerText =
-                Number(info.total) || 0;
-        }
-
-
-        /* -----------------------------------------
-           DENSITY
-           ----------------------------------------- */
-
-        const densityElement =
-            document.getElementById(
-                `${roadKey}-density`
-            );
-
-        if (densityElement) {
-
-            densityElement.innerText =
-                info.density || "Low";
-        }
-
-
-        /* -----------------------------------------
-           TRAFFIC STATUS
-           ----------------------------------------- */
-
-        updateTrafficStatus(
-            roadKey,
-            info.density
-        );
-
-
-        /* -----------------------------------------
-           INDIVIDUAL ROAD SIGNAL
-           ----------------------------------------- */
-
-        updateRoadSignal(
-            road,
-            signal,
-            emergency,
-            info.density
-        );
-
-
-        /* -----------------------------------------
-           OVERALL SIGNAL SUMMARY
-           ----------------------------------------- */
-
-        updateOverallSignal(
-            road,
-            signal,
-            emergency,
-            info.density
-        );
-
-    });
-}
-
-function updateOverallSignal(
-    road,
-    signal,
-    emergency,
-    density
-) {
-
-    const roadKey =
-        road.toLowerCase();
-
-
-    const card =
-        document.getElementById(
-            `overall-${roadKey}`
-        );
-
-    if (!card) {
-        return;
-    }
-
-
-    /*
-     * Default signal mode.
-     */
-    let signalMode =
-        "RED";
-
-
-    /*
-     * Default remaining time.
-     */
-    let remaining = "--";
-
-    if (emergency.active && emergency.approach === road) {
-        remaining = "HOLD";
-    }
-    else if (signal.approach === road) {
-        remaining = (Number(signal.remaining) || 0) + "s";
-    }
-    else {
-        remaining = getGreenDuration(density) + "s";
-    }
-
-
-    /*
-     * If this is the active approach,
-     * use the current API signal mode
-     * and countdown.
-     */
-        if (
-        signal.approach === road
-    ) {
-
-        signalMode =
-            "GREEN";
-
-        remaining =
-        emergency.active && emergency.approach === road
-            ? "HOLD"
-            : (Number(signal.remaining) || 0);
-    }
-
-
-    /*
-     * Emergency priority.
-     */
-    if (
-        emergency.active &&
-        emergency.approach === road
-    ) {
-
-        signalMode =
-            "GREEN";
-    }
-
-
-    /*
-     * Update signal text.
-     */
-    const signalElement =
-        document.getElementById(
-            `overall-${roadKey}-signal`
-        );
-
-    if (signalElement) {
-
-        signalElement.innerText =
-            signalMode;
-    }
-
-
-    /*
-     * Update remaining time.
-     */
-    const remainingElement =
-        document.getElementById(
-            `overall-${roadKey}-remaining`
-        );
-
-    if (remainingElement) {
-
-        remainingElement.innerText =
-            remaining;
-    }
-
-
-    /*
-     * Update overall traffic lights.
-     */
-    const lights =
-        card.querySelectorAll(
-            ".overall-light"
-        );
-
-
-    lights.forEach(light => {
-
-        light.classList.remove(
-            "active"
-        );
-
-    });
-
-
-    const activeLight =
-        card.querySelector(
-            `.overall-light.${signalMode.toLowerCase()}`
-        );
-
-
-    if (activeLight) {
-
-        activeLight.classList.add(
-            "active"
-        );
-    }
-
-
-    /*
-     * Emergency visual state.
-     */
-    card.classList.toggle(
-        "emergency-active",
-        emergency.active &&
-        emergency.approach === road
-    );
-
-
-    /*
-     * Active signal visual state.
-     */
-    card.classList.toggle(
-        "signal-active",
-        signal.approach === road
-    );
-}
-
-
-
-/* =========================================================
-   TRAFFIC STATUS / COLOR
-   ========================================================= */
-
-function updateTrafficStatus(
-    roadKey,
-    density
-) {
-
-    const status =
-        document.getElementById(
-            `${roadKey}-traffic-status`
-        );
-
-    const panel =
-        document.getElementById(
-            `${roadKey}-camera-panel`
-        );
-
-    if (!status) {
-        return;
-    }
-
-
-    const normalized =
-        String(density || "Low")
-            .toLowerCase();
-
-
-    let label = "LOW TRAFFIC";
-    let trafficClass = "traffic-low";
-
-
-    if (normalized === "high") {
-
-        label = "HIGH TRAFFIC";
-        trafficClass = "traffic-high";
-
-    } else if (
-        normalized === "medium"
-    ) {
-
-        label = "MEDIUM TRAFFIC";
-        trafficClass = "traffic-medium";
-    }
-
-
-    /* -----------------------------------------
-       Update text
-       ----------------------------------------- */
-
-    const textElement =
-        status.querySelector("span:last-child");
-
-    if (textElement) {
-
-        textElement.innerText =
-            label;
-    }
-
-
-    /* -----------------------------------------
-       Remove previous status classes
-       ----------------------------------------- */
-
-    status.classList.remove(
-        "traffic-low",
-        "traffic-medium",
-        "traffic-high"
-    );
-
-
-    if (panel) {
-
-        panel.classList.remove(
-            "traffic-low",
-            "traffic-medium",
-            "traffic-high"
-        );
-    }
-
-
-    /* -----------------------------------------
-       Add current status
-       ----------------------------------------- */
-
-    status.classList.add(
-        trafficClass
-    );
-
-
-    if (panel) {
-
-        panel.classList.add(
-            trafficClass
-        );
-    }
-}
-
-
-/* =========================================================
-   ROAD SIGNAL
-   ========================================================= */
-
-function updateRoadSignal(
-    road,
-    signal,
-    emergency,
-    density
-) {
-
-    const roadKey =
-        road.toLowerCase();
-
-
-    const signalElement =
-        document.getElementById(
-            `${roadKey}-signal`
-        );
-
-    const remainingElement =
-        document.getElementById(
-            `${roadKey}-remaining`
-        );
-
-
-    /*
-     * Default signal information.
-     */
-        let signalMode =
-        "RED";
-
-
-    /*
-     * The active approach always shows GREEN.
-     * signal.mode ("auto"/"manual") describes HOW
-     * the decision was made, not the light color,
-     * so it must not be used here.
-     */
-    if (
-        signal.approach === road
-    ) {
-
-        signalMode =
-            "GREEN";
-    }
-
-
-    /*
-     * Emergency priority.
-     */
-    if (
-        emergency.active &&
-        emergency.approach === road
-    ) {
-
-        signalMode = "GREEN";
-    }
-
-
-    /*
-     * Update text.
-     */
-    if (signalElement) {
-
-        signalElement.innerText =
-            signalMode;
-    }
-
-
-    /*
-     * Remaining time.
-     *
-     * Only the active approach normally
-     * has a meaningful countdown.
-     */
-    if (remainingElement) {
-        if (emergency.active && emergency.approach === road) {
-            remainingElement.innerText = "HOLD";
-        }
-        else if (signal.approach === road) {
-            remainingElement.innerText =
-                Math.max(0, Math.ceil(Number(signal.remaining) || 0)) + "s";
-        }
-        else {
-            remainingElement.innerText =
-                getGreenDuration(density) + "s";
-        }
-    }
-
-
-    /*
-     * Update mini traffic lights.
-     */
-    const panel =
-        document.getElementById(
-            `${roadKey}-camera-panel`
-        );
-
-    if (!panel) {
-        return;
-    }
-
-
-    const lights =
-        panel.querySelectorAll(
-            ".mini-light"
-        );
-
-
-    lights.forEach(light => {
-
-        light.classList.remove(
-            "active"
-        );
-
-    });
-
-
-    const activeLight =
-        panel.querySelector(
-            `.mini-light.${signalMode.toLowerCase()}`
-        );
-
-
-    if (activeLight) {
-
-        activeLight.classList.add(
-            "active"
-        );
-    }
-
-
-    /*
-     * Emergency visual state.
-     */
-    panel.classList.toggle(
-        "emergency-active",
-        emergency.active &&
-        emergency.approach === road
-    );
-
-
-    /*
-     * Active signal visual state.
-     */
-    panel.classList.toggle(
-        "signal-active",
-        signal.approach === road
-    );
-}
-
-
-/* =========================================================
-   TRAFFIC OVERVIEW
-   ========================================================= */
-
-function updateTrafficOverview(data) {
-
-    const approaches =
-        data.approaches || {};
-
-    let high = [];
-    let medium = [];
-    let low = [];
-
-
-    for (
-        const [road, info]
-        of Object.entries(approaches)
-    ) {
-
-        const density =
-            String(info.density || "Low")
-                .toLowerCase();
-
-
-        if (density === "high") {
-
-            high.push(road);
-
-        } else if (
-            density === "medium"
-        ) {
-
-            medium.push(road);
-
-        } else {
-
-            low.push(road);
-        }
-    }
-
-
-    /* -----------------------------------------
-       Counts
-       ----------------------------------------- */
-
-    setText(
-        "high-traffic-roads",
-        high.length
-    );
-
-    setText(
-        "medium-traffic-roads",
-        medium.length
-    );
-
-    setText(
-        "low-traffic-roads",
-        low.length
-    );
-
-
-    /* -----------------------------------------
-       Road names
-       ----------------------------------------- */
-
-    setText(
-        "high-traffic-names",
-        high.length
-            ? high.join(" • ")
-            : "No congested roads"
-    );
-
-    setText(
-        "medium-traffic-names",
-        medium.length
-            ? medium.join(" • ")
-            : "No medium traffic"
-    );
-
-    setText(
-        "low-traffic-names",
-        low.length
-            ? low.join(" • ")
-            : "No low traffic roads"
-    );
-
-
-    /* -----------------------------------------
-       Active signal
-       ----------------------------------------- */
-
-    const signal =
-        data.signal || {};
-
-    setText(
-        "overview-active-signal",
-        signal.approach || "--"
-    );
-
-    // Emergency Status
-    const emergency = data.emergency || {};
-
-    const emergencyStatus = emergency.active
-        ? `ACTIVE (${(emergency.vehicle_type || "Emergency Vehicle").toUpperCase()}) - ${(emergency.approach || "UNKNOWN").toUpperCase()} LANE`
-        : "NO EMERGENCY";
-
-    setText("emergency-status", emergencyStatus);
-}
-
-
-/* =========================================================
-   EMERGENCY PANEL
-   ========================================================= */
-
-function updateEmergencyPanel(data) {
-
-    const panel =
-        document.getElementById(
-            "emergency-priority-panel"
-        );
-
-    if (!panel) {
-        return;
-    }
-
-
-    const emergency =
-        data.emergency || {};
-
-
-    if (emergency.active) {
-
-        const vehicle =
-            emergency.vehicle_type ||
-            "Emergency Vehicle";
-
-        const approach =
-            emergency.approach ||
-            "Unknown";
-
-
-        panel.classList.add(
-            "active"
-        );
-
-
-        panel.innerHTML = `
-            <div class="emergency-active-icon">
-                🚨
-            </div>
-
-            <div>
-                <strong>
-                    EMERGENCY VEHICLE DETECTED
-                </strong>
-
-                <p>
-                    ${vehicle.toUpperCase()}
-                    detected on
-                    ${approach.toUpperCase()} approach.
-                    Emergency signal priority is active.
-                </p>
-            </div>
-        `;
-
-    } else {
-
-        panel.classList.remove(
-            "active"
-        );
-
-
-        panel.innerHTML = `
-            <div class="emergency-idle-icon">
-                🛡️
-            </div>
-
-            <div>
-                <strong>
-                    NO ACTIVE EMERGENCY
-                </strong>
-
-                <p>
-                    Ambulances, fire trucks and police
-                    vehicles are continuously monitored
-                    by the AI detection system.
-                </p>
-            </div>
-        `;
-    }
-}
-
-
-/* =========================================================
-   SIGNAL CONTROL SUMMARY
-   ========================================================= */
-
-function updateSignalSummary(data) {
-
-    const signal =
-        data.signal || {};
-
-
-    setText(
-        "signal-road",
-        signal.approach || "--"
-    );
-
-
-    setText(
-        "signal-mode",
-        String(
-            signal.mode || "--"
-        ).toUpperCase()
-    );
-
-
-    setText(
-        "signal-duration",
-        signal.duration ?? "--"
-    );
-
-
-    setText(
-        "signal-remaining",
-        signal.remaining ?? "--"
-    );
-}
-
-
-/* =========================================================
-   DEMO CAMERA BADGES
-   ========================================================= */
-function updateCameraBadges(data) {
-
-    const badgeIds = {
-
-        North: "north-feed-status",
-        South: "south-feed-status",
-        East: "east-feed-status",
-        West: "west-feed-status"
-
-    };
-
-
-    for (
-        const [approach, elementId]
-        of Object.entries(badgeIds)
-    ) {
-
-        const badge =
-            document.getElementById(
-                elementId
-            );
-
-        if (!badge) {
-            continue;
-        }
-
-
-        const info =
-            data.approaches?.[approach];
-
-        const isDemo =
-            Boolean(info && info.is_demo_feed);
-
-
-        badge.style.display =
-            "inline-flex";
-
-        badge.classList.toggle(
-            "is-demo",
-            isDemo
-        );
-
-        badge.innerText =
-            isDemo
-                ? "● DEMO"
-                : "● LIVE";
-    }
-}
-
-
-/* =========================================================
-   OLD DATA CONTAINER
-   ========================================================= */
-
-function updateTrafficContainer(data) {
-
-    const container =
-        document.getElementById(
-            "traffic-container"
-        );
-
-    if (!container) {
-        return;
-    }
-
-
-    const approaches =
-        data.approaches || {};
-
-    const signal =
-        data.signal || {};
-
-
-    let html = "";
-
-
-    for (
-        const [approach, details]
-        of Object.entries(approaches)
-    ) {
-
-        html += `
-            <div class="card">
-                <h3>${approach}</h3>
-
-                <p>
-                    <strong>Total Vehicles:</strong>
-                    ${details.total ?? 0}
-                </p>
-
-                <p>
-                    <strong>Density:</strong>
-                    ${details.density ?? "Low"}
-                </p>
-
-                <p>
-                    <strong>Vehicle Types:</strong>
-                    ${formatVehicleCounts(details.counts)}
-                </p>
-            </div>
-        `;
-    }
-
-
-    html += `
-        <div class="card">
-            <h3>Current Signal</h3>
-
-            <p>
-                <strong>Approach:</strong>
-                ${signal.approach ?? "--"}
-            </p>
-
-            <p>
-                <strong>Green Duration:</strong>
-                ${signal.duration ?? "--"} seconds
-            </p>
-
-            <p>
-                <strong>Remaining:</strong>
-                ${signal.remaining ?? "--"} seconds
-            </p>
-
-            <p>
-                <strong>Mode:</strong>
-                ${signal.mode ?? "--"}
-            </p>
-        </div>
-    `;
-
-
-    container.innerHTML =
-        html;
-}
-
-
-/* =========================================================
-   VEHICLE COUNT FORMATTER
-   ========================================================= */
-
-function formatVehicleCounts(counts) {
-
-    if (
-        !counts ||
-        Object.keys(counts).length === 0
-    ) {
-
-        return "No vehicles detected";
-    }
-
-
-    return Object.entries(counts)
-        .map(
-            ([type, count]) =>
-                `${type}: ${count}`
-        )
-        .join(", ");
-}
-
-
-/* =========================================================
-   EMERGENCY DATA CONTAINER
-   ========================================================= */
-
-function updateEmergencyContainer(data) {
-
-    const container =
-        document.getElementById(
-            "emergency-container"
-        );
-
-    if (!container) {
-        return;
-    }
-
-
-    const emergency =
-        data.emergency || {};
-
-
-    if (emergency.active) {
-
-        container.innerHTML = `
-            <div class="card">
-                <h3>
-                    Emergency Vehicle Detected
-                </h3>
-
-                <p>
-                    <strong>Vehicle:</strong>
-                    ${emergency.vehicle_type || "--"}
-                </p>
-
-                <p>
-                    <strong>Approach:</strong>
-                    ${emergency.approach || "--"}
-                </p>
-
-                <p>
-                    Signal priority is active.
-                </p>
-            </div>
-        `;
-
-    } else {
-
-        container.innerHTML = `
-            <div class="card">
-                <h3>
-                    No Emergency Vehicle
-                </h3>
-
-                <p>
-                    No emergency vehicle is currently detected.
-                </p>
-            </div>
-        `;
-    }
-}
-
-
-/* =========================================================
-   HELPER
-   ========================================================= */
-
-function setText(
-    elementId,
-    value
-) {
-
-    const element =
-        document.getElementById(
-            elementId
-        );
-
-    if (element) {
-
-        element.innerText =
-            value;
-    }
-}
-
-function syncLiveSignalCountdown(data) {
+    const approaches = data.approaches || {};
     const signal = data.signal || {};
     const emergency = data.emergency || {};
+    ["North", "South", "East", "West"].forEach(road => {
+        const info = approaches[road];
+        if (!info) return;
+        updateSignalCard(road, signal, emergency);
+        updateCameraCard(road, info, signal, emergency);
+    });
+}
 
-    liveCountdownApproach = signal.approach || null;
+function updateLiveTrafficBars(data) {
+    const container = document.getElementById("live-traffic-bars");
+    if (!container) return;
+    const roads = ["North", "South", "East", "West"];
+    const counts = roads.map(road => Number(data.approaches?.[road]?.total) || 0);
+    const maximum = Math.max(...counts, 1);
+    container.replaceChildren();
+    roads.forEach((road, index) => {
+        const row = document.createElement("div");
+        row.className = "traffic-bar-row";
+        const label = document.createElement("span");
+        label.textContent = road;
+        const track = document.createElement("div");
+        track.className = "traffic-bar-track";
+        const fill = document.createElement("i");
+        fill.className = "traffic-bar-fill";
+        fill.style.width = `${(counts[index] / maximum) * 100}%`;
+        track.appendChild(fill);
+        const value = document.createElement("b");
+        value.textContent = counts[index];
+        row.append(label, track, value);
+        container.appendChild(row);
+    });
+}
 
-    liveEmergencyHold =
-        Boolean(
-            emergency.active &&
-            emergency.approach === liveCountdownApproach
+function updateTrafficOverview(data) {
+    const values = Object.values(data.approaches || {});
+    ["high", "medium", "low"].forEach(level => {
+        const count = values.filter(info => String(info.density).toLowerCase() === level).length;
+        setText(`${level}-traffic-roads`, count);
+    });
+}
+
+function updateEmergencyPanel(data) {
+    const panel = document.getElementById("emergency-priority-panel");
+    if (!panel) return;
+    const emergency = data.emergency || {};
+    panel.classList.toggle("active", Boolean(emergency.active));
+    const stateTag = panel.querySelector(".emergency-state-tag");
+    if (stateTag) stateTag.textContent = emergency.active ? "PRIORITY ACTIVE" : "CLEAR";
+    setText("emergency-confidence", emergency.active && emergency.confidence != null && Number.isFinite(Number(emergency.confidence))
+        ? `Confidence ${(Number(emergency.confidence) * 100).toFixed(0)}%`
+        : "Confidence --");
+    const navCount = document.getElementById("nav-emergency-count");
+    if (navCount) {
+        navCount.textContent = emergency.active ? "1" : "";
+        navCount.classList.toggle("is-active", Boolean(emergency.active));
+    }
+    const title = panel.querySelector("strong");
+    const message = panel.querySelector("p:not(.eyebrow)");
+    if (emergency.active) {
+        title.textContent = `${String(emergency.vehicle_type || "Emergency vehicle").toUpperCase()} priority active`;
+        const confidence = Number(emergency.confidence);
+        const confidenceText = Number.isFinite(confidence) ? ` Detection confidence: ${(confidence * 100).toFixed(0)}%.` : "";
+        message.textContent = `${emergency.approach || "Unknown"} approach has an active emergency signal priority.${confidenceText}`;
+    } else {
+        title.textContent = "No active emergency";
+        message.textContent = "Emergency approaches are continuously monitored by the AI detection system.";
+    }
+}
+
+function renderForecasts(data) {
+    const root = document.getElementById("forecast-grid");
+    root.replaceChildren();
+    const predictions = data.predictions || [];
+    const hours = [...new Set(predictions.map(item => item.target_at))];
+    if (!hours.length) {
+        const empty = document.createElement("p");
+        empty.className = "alert-empty";
+        empty.textContent = "No historical prediction data available yet.";
+        root.appendChild(empty);
+        return;
+    }
+    hours.forEach(target => {
+        const column = document.createElement("div");
+        column.className = "forecast-hour";
+        const heading = document.createElement("strong");
+        heading.textContent = new Date(target).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+        column.appendChild(heading);
+        ["North", "South", "East", "West"].forEach(road => {
+            const item = predictions.find(row => row.target_at === target && row.approach === road);
+            const line = document.createElement("div");
+            line.className = `forecast-road density-${String(item?.predicted_density || "unknown").toLowerCase()}`;
+            line.textContent = item?.status === "predicted"
+                ? `${road}: ${item.predicted_density} · ${item.predicted_vehicle_count} avg · ${item.sample_days} days`
+                : `${road}: Insufficient history (${item?.sample_days || 0} days)`;
+            column.appendChild(line);
+        });
+        root.appendChild(column);
+    });
+}
+
+function renderTrend(data, period) {
+    const root = document.getElementById("trend-chart");
+    root.replaceChildren();
+    const rows = data.trends?.[period] || [];
+    const periods = [...new Set(rows.map(row => row.period))].slice(-10);
+    if (!periods.length) {
+        const empty = document.createElement("p");
+        empty.className = "alert-empty";
+        empty.textContent = "No passage history is available for this range.";
+        root.appendChild(empty);
+        return;
+    }
+    const maximum = Math.max(1, ...rows.filter(row => periods.includes(row.period)).map(row => Number(row.total) || 0));
+    periods.forEach(label => {
+        const bucket = rows.filter(row => row.period === label);
+        const line = document.createElement("div");
+        line.className = "trend-row";
+        const title = document.createElement("span");
+        title.textContent = label;
+        const bars = document.createElement("div");
+        bars.className = "trend-bars";
+        ["North", "South", "East", "West"].forEach((road, index) => {
+            const value = Number(bucket.find(row => row.approach === road)?.total) || 0;
+            const bar = document.createElement("i");
+            bar.title = `${road}: ${value}`;
+            bar.style.width = `${Math.max(value > 0 ? 2 : 0, value / maximum * 100)}%`;
+            bar.className = `trend-road-${index}`;
+            bars.appendChild(bar);
+        });
+        const total = document.createElement("b");
+        total.textContent = bucket.reduce((sum, row) => sum + (Number(row.total) || 0), 0).toLocaleString();
+        line.append(title, bars, total);
+        root.appendChild(line);
+    });
+}
+
+async function updateAnalytics() {
+    try {
+        const response = await fetch("/api/analytics", { cache: "no-store" });
+        if (!response.ok) throw new Error("Analytics database query failed.");
+        const data = await response.json();
+        const leader = data.busiest_approach;
+        setText("busiest-approach", leader
+            ? `Current busiest: ${leader.approach} (${leader.visible_vehicles} visible vehicles, live camera)`
+            : "Current busiest approach: --");
+        setText("analytics-updated", `Updated ${new Date(data.generated_at).toLocaleTimeString()}`);
+        renderForecasts(data);
+        renderTrend(data, document.getElementById("trend-period").value);
+        const peakRoot = document.getElementById("peak-hours");
+        peakRoot.replaceChildren();
+        (data.peak_hours || []).forEach(item => {
+            const row = document.createElement("div");
+            row.className = "analytics-list-row";
+            row.textContent = `${item.label} · ${item.avg_passages_per_day}/day · busiest ${item.busiest_approach} · ${item.observed_days} days`;
+            peakRoot.appendChild(row);
+        });
+        if (!data.peak_hours?.length) peakRoot.textContent = "Peak hours appear after tracked vehicle passages are stored.";
+    } catch (error) {
+        setText("analytics-updated", "Analytics unavailable");
+        document.getElementById("forecast-grid").textContent = error.message;
+    }
+}
+
+async function updatePerformance() {
+    try {
+        const response = await fetch("/api/performance", { cache: "no-store" });
+        if (!response.ok) throw new Error("Performance endpoint unavailable.");
+        const data = await response.json();
+        const health = document.getElementById("system-health");
+        health.textContent = String(data.status || "unknown").toUpperCase();
+        health.classList.toggle("health-degraded", data.status !== "online");
+        setText("top-system-status", `System ${data.status || "unknown"}`);
+        document.getElementById("top-system-status")?.setAttribute(
+            "data-state", data.status === "online" ? "online" : "degraded"
         );
-
-    const remaining = Number(signal.remaining);
-
-    liveCountdownValue = Number.isFinite(remaining)
-        ? Math.max(0, Math.ceil(remaining))
-        : null;
+        setText("sidebar-network-state", data.status === "online"
+            ? "Intersection feeds connected" : "Some feeds need attention");
+        const onlineCameras = Object.values(data.cameras || {}).filter(camera => camera.status === "online").length;
+        setText("camera-feed-summary", `${onlineCameras}/4 camera feeds online`);
+        const root = document.getElementById("performance-grid");
+        root.replaceChildren();
+        Object.entries(data.cameras || {}).forEach(([road, camera]) => {
+            const card = document.createElement("article");
+            card.className = "performance-card";
+            const title = document.createElement("strong");
+            title.textContent = `${road} · ${camera.status}`;
+            const details = document.createElement("p");
+            details.textContent = `${camera.is_demo_feed ? "Demo feed" : "Configured feed"} · ` +
+                `feed age ${camera.feed_freshness_seconds ?? "--"}s · ` +
+                `detections ${camera.detection_fps ?? 0}/s · ` +
+                `model ${camera.inference_latency_ms ?? "--"}ms · ` +
+                `processing ${camera.processing_latency_ms ?? "--"}ms · ` +
+                `${camera.error_count} errors`;
+            card.append(title, details);
+            if (camera.last_error) {
+                const error = document.createElement("small");
+                error.textContent = camera.last_error;
+                card.appendChild(error);
+            }
+            root.appendChild(card);
+        });
+        const db = data.database || {};
+        const memory = data.memory || {};
+        const telemetry = document.createElement("article");
+        telemetry.className = "performance-card";
+        const telemetryTitle = document.createElement("strong");
+        telemetryTitle.textContent = "Process and database";
+        const dbMean = db.calls ? (1000 * db.total_seconds / db.calls).toFixed(1) : "--";
+        const telemetryDetails = document.createElement("p");
+        telemetryDetails.textContent = `Memory RSS ${memory.process_rss_mb ?? "--"} MB Â· ` +
+            `DB calls ${db.calls ?? 0} Â· mean ${dbMean}ms Â· max ${db.max_seconds == null ? "--" : (db.max_seconds * 1000).toFixed(1) + "ms"} Â· ` +
+            `${db.errors ?? 0} query errors`;
+        telemetry.append(telemetryTitle, telemetryDetails);
+        root.appendChild(telemetry);
+        const errors = document.getElementById("system-errors");
+        errors.replaceChildren();
+        (data.recent_errors || []).slice(0, 5).forEach(event => {
+            const row = document.createElement("p");
+            row.textContent = `${event.created_at} · ${event.severity} · ${event.source} · ${event.approach || "System"}: ${event.details}`;
+            errors.appendChild(row);
+        });
+        if (!data.recent_errors?.length) errors.textContent = "No system errors have been recorded.";
+    } catch (error) {
+        setText("system-health", error.message);
+    }
 }
-
-
-// Decrease the active signal timer every second
-function tickLiveSignalCountdown() {
-
-    if (liveEmergencyHold) {
-        if (liveCountdownApproach) {
-            const key = liveCountdownApproach.toLowerCase();
-
-            setText(`${key}-remaining`, "HOLD");
-            setText(`overall-${key}-remaining`, "HOLD");
-        }
-
-        setText("signal-remaining", "HOLD");
-        return;
-    }
-
-    if (!liveCountdownApproach || liveCountdownValue === null) {
-        return;
-    }
-
-    if (liveCountdownValue > 0) {
-        liveCountdownValue--;
-    }
-
-    const key = liveCountdownApproach.toLowerCase();
-
-    setText(`${key}-remaining`, liveCountdownValue + "s");
-    setText(`overall-${key}-remaining`, liveCountdownValue + "s");
-    setText("signal-remaining", liveCountdownValue);
-}
-
-/* =========================================================
-   MAIN DASHBOARD UPDATE
-   ========================================================= */
 
 async function updateDashboard() {
-
     try {
-
-        const response =
-            await fetch(
-                "/api/state",
-                {
-                    cache: "no-store"
-                }
-            );
-
-
-        if (!response.ok) {
-
-            throw new Error(
-                "Failed to fetch traffic data"
-            );
-        }
-
-
-        const data =
-            await response.json();
-
-
-        /*
-         * Update every dashboard component.
-         */
-
-        updateRoadCards(data);
-
+        const response = await fetch("/api/state", { cache: "no-store" });
+        if (!response.ok) throw new Error("Failed to fetch traffic data");
+        const data = await response.json();
+        window.TrafficSignalClock?.sync(data.signal, data.emergency);
         updateTopStats(data);
-
+        updateRoadCards(data);
+        updateLiveTrafficBars(data);
         updateTrafficOverview(data);
-
+        updateVehicleClasses(data.approaches || {});
         updateEmergencyPanel(data);
-
-        updateSignalSummary(data);
-
-        updateCameraBadges(data);
-
-        updateTrafficContainer(data);
-
-        updateEmergencyContainer(data);
-
         checkEmergencyTransition(data);
-
-        syncLiveSignalCountdown(data);
-
-
+        setText("refresh-status", "Live monitoring");
+        const date = document.getElementById("dashboard-date");
+        if (date) date.textContent = new Date().toLocaleDateString([], {
+            weekday: "long", month: "long", day: "numeric"
+        });
     } catch (error) {
-
-        console.error(
-            "Dashboard update error:",
-            error
-        );
+        console.error("Dashboard update error:", error);
+        setText("refresh-status", "Data unavailable");
     }
 }
 
-
-/* =========================================================
-   START DASHBOARD
-   ========================================================= */
-
 updateDashboard();
+setInterval(updateDashboard, 2000);
+document.getElementById("trend-period")?.addEventListener("change", updateAnalytics);
+updateAnalytics();
+updatePerformance();
+updateLatestEmergencyTimestamp();
+setInterval(updateAnalytics, 60000);
+setInterval(updatePerformance, 5000);
+setInterval(updateLatestEmergencyTimestamp, 15000);
 
-
-setInterval(
-    updateDashboard,
-    2000
-);
-
-setInterval(
-    tickLiveSignalCountdown,
-    1000
-);
+async function updateLatestEmergencyTimestamp() {
+    const target = document.getElementById("emergency-timestamp");
+    if (!target) return;
+    try {
+        const response = await fetch("/api/alerts/emergency", { cache: "no-store" });
+        if (!response.ok) return;
+        const rows = await response.json();
+        target.textContent = rows.length && rows[0].created_at
+            ? `Latest priority alert ${rows[0].created_at}`
+            : "No recorded priority alerts";
+    } catch (error) {
+        target.textContent = "Priority event history unavailable";
+    }
+}
