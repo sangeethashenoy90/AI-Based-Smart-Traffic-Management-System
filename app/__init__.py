@@ -15,6 +15,7 @@ def create_app():
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("FLASK_COOKIE_SECURE", "").lower() in ("1", "true", "yes"),
         MAX_CONTENT_LENGTH=64 * 1024,
+        TEMPLATES_AUTO_RELOAD=os.environ.get("APP_ENV", "development").lower() != "production",
     )
 
     from app.routes.dashboard_routes import main_bp

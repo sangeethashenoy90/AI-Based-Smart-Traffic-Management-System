@@ -1,4 +1,5 @@
 import hmac
+import os
 import secrets
 import threading
 import time
@@ -107,12 +108,20 @@ def admin_get_config():
 def admin_save_config():
     if not _valid_csrf(request.headers.get("X-CSRFToken")):
         return jsonify({"error": "Invalid or expired CSRF token."}), 400
+    candidate = request.get_json(silent=True)
     previous_cameras = traffic_engine.get_camera_settings()
-    saved, errors = system_config.save_config(request.get_json(silent=True))
+    normalized, errors = system_config.validate_config(candidate)
+    if errors:
+        return jsonify({"errors": errors}), 400
+    for approach, camera in normalized.get("cameras", {}).items():
+        source = camera.get("source", "")
+        if source and not source.isdigit() and not os.path.isfile(source):
+            return jsonify({"errors": [f"{approach} video file does not exist: {source}"]}), 400
+    saved, errors = system_config.save_config(normalized)
     if not saved:
         return jsonify({"errors": errors}), 400
     config = system_config.get_config()
-    traffic_engine.apply_runtime_config(config)
+    source_application = traffic_engine.apply_runtime_config(config) or {"applied": [], "pending": []}
     current_cameras = traffic_engine.get_camera_settings()
     source_changed = any(
         previous_cameras[approach]["source"] != current_cameras[approach]["source"]
@@ -121,7 +130,15 @@ def admin_save_config():
     )
     return jsonify({
         "saved": True,
-        "restart_required": source_changed,
-        "message": "Settings saved. Camera source changes take effect after the application restarts.",
+        "restart_required": False,
+        "source_changed": source_changed,
+        "message": (
+            "Settings saved. Camera sources for the active emergency approach will switch after priority clears."
+            if source_application.get("pending") else
+            "Settings saved. Updated camera sources are being applied to their individual feeds."
+            if source_changed else "Settings saved and applied successfully."
+        ),
+        "source_application": source_application,
         "config": config,
+        "effective_cameras": current_cameras,
     })

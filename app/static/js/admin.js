@@ -124,11 +124,12 @@ document.getElementById("config-form").addEventListener("submit", async event =>
         });
         const data = await response.json();
         if (!response.ok) throw new Error((data.errors || [data.error || "Settings were rejected."]).join(" "));
+        effectiveCameras = data.effective_cameras || effectiveCameras;
         populate(data.config);
         setMessage(data.message, "success");
-        document.getElementById("restart-note").textContent = data.restart_required
-            ? "Restart the app to switch camera sources."
-            : "Live timing and lane settings are active.";
+        document.getElementById("restart-note").textContent = data.source_changed
+            ? "Camera feeds are switching to the saved sources."
+            : "Camera and timing settings are active.";
     } catch (error) {
         setMessage(error.message, "error");
     }

@@ -33,13 +33,13 @@ APPROACHES = [
 ]
 
 DB_LOG_INTERVAL_SECONDS = 5
-PREDICTION_REFRESH_SECONDS = 300
+PREDICTION_REFRESH_SECONDS = 60
 EMERGENCY_SCAN_STALE_SECONDS = 15
 
 VIDEO_SOURCE_CONFIG = {
-    "North": "data/traffic_videos/traffic1.mp4",
-    "South": "data/traffic_videos/traffic2.mp4",
-    "East": "data/traffic_videos/traffic3.mp4",
+    "North": "data/emergency_videos/ambulance1.mp4",
+    "South": "data/traffic_videos/traffic1.mp4",
+    "East": "data/traffic_videos/traffic2.mp4",
     "West": "data/traffic_videos/traffic4.mp4",
 }
 
@@ -50,7 +50,7 @@ FALLBACK_DEMO_VIDEO = (
 # YOLO processing interval.
 # Each road is processed periodically while
 # camera playback continues independently.
-AI_INTERVAL_SECONDS = 1.0
+AI_INTERVAL_SECONDS = 0.5
 
 
 def _resolve_video_sources():
@@ -167,6 +167,11 @@ STATE = {
 
         for approach in APPROACHES
 
+    },
+
+    "frame_versions": {
+        approach: 0
+        for approach in APPROACHES
     }
 
 }
@@ -199,15 +204,27 @@ _runtime = {
 
         "emergency_box": None,
 
+        "emergency_detection": None,
+        "emergency_observed_at": None,
+
         "last_ai_time": 0,
 
-        "tracker": VehicleTracker(line_y=count_line_for(approach)),
+        "tracker": VehicleTracker(
+            max_distance=120 if approach == "North" else 90,
+            line_y=count_line_for(approach),
+            line_axis="y",
+            line_x=0.45,
+        ),
 
         "flow_counts": {},
 
         "camera_status": "starting",
+        "video_info": None,
+        "pending_video_info": None,
+        "source_generation": 0,
         "camera_last_frame_at": None,
         "frames_received": 0,
+        "frame_ready": threading.Event(),
         "last_inference_seconds": None,
         "last_processing_seconds": None,
         "detection_fps": 0.0,
@@ -256,8 +273,9 @@ def _draw_overlay(
 
         x1, y1, x2, y2 = det["box"]
 
+        track_label = f' #{det["track_id"]}' if det.get("track_id") is not None else ""
         label = (
-            f'{det["class"]} '
+            f'{det["class"]}{track_label} '
             f'{det["confidence"]:.2f}'
         )
 
@@ -289,9 +307,9 @@ def _draw_overlay(
     )
 
     count_y = int(frame.shape[0] * count_line_y)
-    cv2.line(frame, (0, count_y), (frame.shape[1], count_y), (255, 180, 0), 2)
+    cv2.line(frame, (0, count_y), (frame.shape[1], count_y), (0, 255, 0), 3)
     cv2.putText(frame, "COUNT LINE", (10, count_y - 8),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 180, 0), 2)
+                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 0), 2)
 
     text = (
         f'{approach_name}: '
@@ -401,135 +419,96 @@ def _draw_overlay(
 # --------------------------------------------------
 
 def _camera_worker(approach, video_info):
-
-    print(
-        f"[CAMERA START] "
-        f"approach={approach} "
-        f"video={video_info['path']} "
-        f"thread={threading.current_thread().name}"
-    )
-
-    try:
-        cap = open_video_source(video_info["path"])
-        _runtime[approach]["camera_status"] = "online"
-        _runtime[approach]["last_error"] = None
-    except Exception as err:
-        _runtime[approach]["camera_status"] = "error"
-        _runtime[approach]["last_error"] = str(err)
-        _runtime[approach]["error_count"] += 1
-        db_operations.insert_system_event("camera", "Critical", approach, str(err))
-        return
-
-    video_fps = cap.get(
-        cv2.CAP_PROP_FPS
-    )
-
-    if video_fps <= 0:
-        video_fps = 30.0
-
-    frame_interval = 1.0 / video_fps
-
-    # Playback frame counter
+    """Read one approach's active source and reopen it after a config change."""
+    runtime = _runtime[approach]
+    cap = None
+    opened_generation = None
+    playback_start = time.perf_counter()
     playback_frame_count = 0
 
-    # Diagnostic counter
-    test_frame_count = 0
-    test_start = time.perf_counter()
+    while runtime["running"]:
+        with _state_lock:
+            emergency_approach = (
+                STATE.get("emergency", {}).get("approach")
+                if STATE.get("emergency", {}).get("active") else None
+            )
+        with runtime["lock"]:
+            pending_info = runtime.get("pending_video_info")
+            if pending_info is not None and emergency_approach != approach:
+                runtime["video_info"] = dict(pending_info)
+                runtime["pending_video_info"] = None
+                runtime["source_generation"] = runtime.get("source_generation", 0) + 1
+                runtime["camera_status"] = "reconfiguring"
+                runtime["last_error"] = None
+            current_info = runtime.get("video_info") or video_info
+            generation = runtime.get("source_generation", 0)
 
-    # Absolute playback clock
-    playback_start = time.perf_counter()
+        if pending_info is not None and emergency_approach != approach:
+            with _state_lock:
+                STATE["frames"][approach] = None
+                STATE["approaches"][approach]["is_demo_feed"] = current_info["is_demo_feed"]
+                STATE["approaches"][approach]["source_label"] = (
+                    os.path.basename(str(current_info["path"]))
+                    if not isinstance(current_info["path"], int)
+                    else f"Camera {current_info['path']}"
+                )
 
-    while _runtime[approach]["running"]:
-
-        ret, frame = cap.read()
-
-        if not ret:
-
-            if isinstance(video_info["path"], int):
-                if _runtime[approach]["camera_status"] != "reconnecting":
-                    message = "Camera read failed; retrying the device."
-                    _runtime[approach]["last_error"] = message
-                    _runtime[approach]["error_count"] += 1
-                    db_operations.insert_system_event(
-                        "camera", "High", approach, message
-                    )
-                _runtime[approach]["camera_status"] = "reconnecting"
-                time.sleep(1)
+        if cap is None or generation != opened_generation:
+            if cap is not None:
+                cap.release()
+            try:
+                cap = open_video_source(current_info["path"])
+                opened_generation = generation
+                video_info = current_info
+                fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+                frame_interval = 1.0 / fps if fps > 0 else 1.0 / 30.0
+                playback_start = time.perf_counter()
+                playback_frame_count = 0
+                runtime["camera_status"] = "online"
+                runtime["last_error"] = None
+                print(f"[CAMERA SOURCE] {approach} -> {current_info['path']}")
+            except Exception as err:
+                cap = None
+                runtime["camera_status"] = "error"
+                runtime["last_error"] = str(err)
+                runtime["error_count"] += 1
+                time.sleep(0.5)
                 continue
 
-            cap.set(
-                cv2.CAP_PROP_POS_FRAMES,
-                0
-            )
-
-            # Restart playback timing
-            playback_start = time.perf_counter()
-            playback_frame_count = 0
-
+        ret, frame = cap.read()
+        with runtime["lock"]:
+            changed_during_read = generation != runtime.get("source_generation", 0)
+        if changed_during_read:
+            continue
+        if not ret:
+            if isinstance(video_info["path"], int):
+                runtime["camera_status"] = "reconnecting"
+                runtime["last_error"] = "Camera read failed; retrying the device."
+                time.sleep(0.5)
+            else:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                playback_start = time.perf_counter()
+                playback_frame_count = 0
             continue
 
         inference_imgsz = detection_size_for_frame(frame)
         frame = fit_frame(frame, 1280, 720)
-
         playback_frame_count += 1
-        test_frame_count += 1
+        with runtime["lock"]:
+            runtime["frame"] = frame.copy()
+            runtime["camera_last_frame_at"] = time.time()
+            runtime["frames_received"] += 1
+            runtime["frame_ready"].set()
+            runtime["camera_status"] = "online"
+            runtime["inference_imgsz"] = inference_imgsz
+            runtime["last_error"] = None
 
-        with _runtime[approach]["lock"]:
-
-            _runtime[approach]["frame"] = (
-                frame.copy()
-            )
-            _runtime[approach]["camera_last_frame_at"] = time.time()
-            _runtime[approach]["frames_received"] += 1
-            _runtime[approach]["camera_status"] = "online"
-            _runtime[approach]["inference_imgsz"] = inference_imgsz
-            _runtime[approach]["last_error"] = None
-
-        # ------------------------------------------
-        # Camera FPS diagnostic
-        # ------------------------------------------
-
-        if test_frame_count == 300:
-
-            test_elapsed = (
-                time.perf_counter()
-                - test_start
-            )
-
-            print(
-                f"[CAMERA TEST] "
-                f"{test_frame_count} frames in "
-                f"{test_elapsed:.2f}s "
-                f"({test_frame_count / test_elapsed:.2f} FPS)"
-            )
-
-            test_frame_count = 0
-            test_start = time.perf_counter()
-
-        # ------------------------------------------
-        # Maintain original video playback speed
-        # ------------------------------------------
-
-        target_time = (
-            playback_start
-            + (
-                playback_frame_count
-                * frame_interval
-            )
-        )
-
-        sleep_time = (
-            target_time
-            - time.perf_counter()
-        )
-
+        sleep_time = playback_start + playback_frame_count * frame_interval - time.perf_counter()
         if sleep_time > 0:
+            time.sleep(sleep_time)
 
-            time.sleep(
-                sleep_time
-            )
-
-    cap.release()
+    if cap is not None:
+        cap.release()
 # --------------------------------------------------
 # AI worker
 # --------------------------------------------------
@@ -539,6 +518,7 @@ def _ai_worker(
     video_info
 ):
 
+    last_processed_frame = 0
     while _runtime[approach]["running"]:
 
         start_time = time.time()
@@ -547,10 +527,12 @@ def _ai_worker(
 
             frame = _runtime[approach]["frame"]
             inference_imgsz = _runtime[approach]["inference_imgsz"]
+            frame_sequence = _runtime[approach]["frames_received"]
 
-            if frame is not None:
+            if frame is not None and frame_sequence != last_processed_frame:
 
                 frame_for_ai = frame.copy()
+                last_processed_frame = frame_sequence
 
             else:
 
@@ -572,6 +554,7 @@ def _ai_worker(
                     detections,
                     frame_for_ai.shape
                 )
+                tracked_detections = _runtime[approach]["tracker"].visible_tracks()
                 # Initialize from this approach's persistent counters on every
                 # frame, including frames with no newly crossed vehicles.
                 flow_counts = _runtime[approach]["flow_counts"]
@@ -652,7 +635,7 @@ def _ai_worker(
 
                     _runtime[approach][
                         "detections"
-                    ] = detections
+                    ] = tracked_detections
 
                     _runtime[approach][
                         "last_ai_time"
@@ -717,6 +700,8 @@ def _ai_worker(
             except Exception as err:
 
                 error_text = str(err)
+                with _runtime[approach]["lock"]:
+                    _runtime[approach]["detections"] = []
                 previous_error = _runtime[approach].get("last_error")
                 _runtime[approach]["last_error"] = error_text
                 _runtime[approach]["error_count"] += 1
@@ -748,118 +733,57 @@ def _ai_worker(
 # --------------------------------------------------
 
 def _frame_worker(approach):
+    runtime = _runtime[approach]
+    last_source_sequence = 0
+    last_encode_at = 0.0
+    minimum_encode_interval = 1.0 / 15.0
 
-    frame_worker_count = 0
-    frame_worker_start = time.perf_counter()
-    last_frame_id = -1
-    unique_frames_received = 0
+    while runtime["running"]:
+        if not runtime["frame_ready"].wait(timeout=0.5):
+            continue
+        runtime["frame_ready"].clear()
 
-    while _runtime[approach]["running"]:
+        with runtime["lock"]:
+            source_sequence = runtime["frames_received"]
+            frame = runtime["frame"]
+            detections = list(runtime["detections"])
+            emergency_box = runtime.get("emergency_box")
 
-        with _runtime[approach]["lock"]:
+        if frame is None or source_sequence == last_source_sequence:
+            continue
+        last_source_sequence = source_sequence
 
-            frame = _runtime[approach]["frame"]
+        now = time.perf_counter()
+        if now - last_encode_at < minimum_encode_interval:
+            continue
 
-            frame_id = _runtime[approach].get(
-                "frame_id",
-                -1
-            )
+        output_frame = frame.copy()
+        with _state_lock:
+            snapshot = {
+                "approaches": dict(STATE["approaches"]),
+                "signal": dict(STATE["signal"]),
+                "emergency": dict(STATE["emergency"]),
+            }
 
-            detections = list(
-                _runtime[approach][
-                    "detections"
-                ]
-            )
+        _draw_overlay(
+            output_frame,
+            detections,
+            approach,
+            snapshot,
+            emergency_box,
+            configured_count_line_for(approach),
+        )
 
-            emergency_box = _runtime[approach].get(
-                "emergency_box"
-)
-
-            if frame is not None:
-
-                output_frame = frame.copy()
-
-            else:
-
-                output_frame = None
-
-
-        if output_frame is not None:
-
+        ok, buffer = cv2.imencode(
+            ".jpg",
+            output_frame,
+            [cv2.IMWRITE_JPEG_QUALITY, 75],
+        )
+        if ok:
             with _state_lock:
-
-                snapshot = {
-
-                    "approaches":
-                        dict(
-                            STATE[
-                                "approaches"
-                            ]
-                        ),
-
-                    "signal":
-                        dict(
-                            STATE["signal"]
-                        ),
-
-                    "emergency":
-                        dict(
-                            STATE["emergency"]
-                        )
-
-                }
-
-
-            _draw_overlay(
-                output_frame,
-                detections,
-                approach,
-                snapshot,
-                emergency_box,
-                configured_count_line_for(approach)
-            )
-
-
-            ok, buffer = cv2.imencode(
-                ".jpg",
-                output_frame,
-                [
-                    cv2.IMWRITE_JPEG_QUALITY,
-                    75
-                ]
-            )
-
-            if ok:
-
-                with _state_lock:
-
-                    STATE["frames"][
-                        approach
-                    ] = buffer.tobytes()
-
-            frame_worker_count += 1
-
-            if frame_worker_count == 300:
-
-                elapsed = (
-                    time.perf_counter()
-                    - frame_worker_start
-                )
-
-                print(
-                    f"[FRAME TEST] "
-                    f"{frame_worker_count} frames in "
-                    f"{elapsed:.2f}s "
-                    f"({frame_worker_count / elapsed:.2f} FPS)"
-                )
-
-                frame_worker_count = 0
-                frame_worker_start = time.perf_counter()
-            
-
-
-        # Small delay prevents unnecessary CPU usage
-        time.sleep(0.03)
+                STATE["frames"][approach] = buffer.tobytes()
+                STATE["frame_versions"][approach] += 1
+        last_encode_at = time.perf_counter()
 
 
 # --------------------------------------------------
@@ -897,14 +821,14 @@ def _build_sequence_plan(traffic_data):
 
     def green_duration(approach):
         data = traffic_data[approach]
-        return _signal_controller.calculate_green_duration(
-            data["density"],
-            vehicle_count=data.get("control_count", data.get("demand_count", data.get("total", 0))),
-            # Signal ordering and timing use measured, smoothed camera demand.
-            # Historical forecasts remain available to analytics and alerts.
-            predicted_density=None,
-            settings=signal_settings,
-            density_thresholds=thresholds,
+        # The configured density allocations (15/25/40s by default) are the
+        # full green phase. Queue size affects approach order, not phase length.
+        base = int(signal_settings["green_seconds"].get(
+            data.get("density"), signal_settings["min_green_seconds"]
+        ))
+        return max(
+            signal_settings["min_green_seconds"],
+            min(base, signal_settings["max_green_seconds"]),
         )
 
     ordered = []
@@ -994,6 +918,14 @@ def _waiting_times_for_plan(
         wait += clearance
         waiting_times[phase["approach"]] = wait
         wait += phase["duration"]
+    # Once the not-yet-served approaches complete this round, show the
+    # projected countdown through the same schedule order until the prior
+    # approaches receive their next turn. A new live-demand plan replaces
+    # these estimates at the actual round boundary.
+    for phase in plan[:current_index]:
+        wait += clearance
+        waiting_times[phase["approach"]] = wait
+        wait += phase["duration"]
     return waiting_times
 
 
@@ -1008,6 +940,9 @@ def _waiting_times_for_transition(
     if stage == "yellow":
         wait += all_red_seconds
     for phase in plan[target_index:]:
+        waits[phase["approach"]] = round(wait, 2)
+        wait += phase["duration"] + clearance
+    for phase in plan[:target_index]:
         waits[phase["approach"]] = round(wait, 2)
         wait += phase["duration"] + clearance
     return waits
@@ -1167,6 +1102,8 @@ def _emergency_detection_worker():
             candidate = latest_candidates.get(approach) if streaks[approach] >= 2 else None
             with runtime_data["lock"]:
                 runtime_data["emergency_box"] = candidate.get("box") if candidate else None
+                runtime_data["emergency_detection"] = dict(candidate) if candidate else None
+                runtime_data["emergency_observed_at"] = time.time() if candidate else None
             if candidate:
                 confirmed[approach] = candidate
 
@@ -1886,6 +1823,9 @@ def start_engine(video_sources=None):
         info = video_sources[
             approach
         ]
+        runtime = _runtime[approach]
+        with runtime["lock"]:
+            runtime["video_info"] = dict(info)
 
         with _state_lock:
 
@@ -1961,6 +1901,8 @@ def get_state_snapshot():
 
     with _state_lock:
 
+        snapshot_time = time.time()
+
         return {
 
             "approaches":
@@ -1979,6 +1921,11 @@ def get_state_snapshot():
                 dict(
                     STATE["signal"]
                 ),
+
+            # Use the same server clock as signal.updated_at so browser
+            # countdowns can account for snapshot age without comparing
+            # clocks from different machines.
+            "server_time": snapshot_time,
 
             "emergency":
                 dict(
@@ -2010,13 +1957,95 @@ def get_road_frame(approach):
         )
 
 
+def get_road_frame_snapshot(approach):
+    """Return one road's latest encoded frame and update sequence."""
+    with _state_lock:
+        return STATE["frames"].get(approach), STATE["frame_versions"].get(approach, 0)
+
+
+def get_detection_snapshot():
+    """Return fresh per-road detector outputs in the fitted 1280x720 space."""
+    now = time.time()
+    approaches = {}
+    for approach in APPROACHES:
+        runtime = _runtime[approach]
+        with runtime["lock"]:
+            observed_at = runtime.get("last_successful_inference_at")
+            emergency_at = runtime.get("emergency_observed_at")
+            detections = runtime["tracker"].visible_tracks()
+            emergency = runtime.get("emergency_detection")
+            emergency = (
+                {**emergency, "box": list(emergency["box"])}
+                if emergency else None
+            )
+        if observed_at is None or now - observed_at > 1.5:
+            detections = []
+        if emergency_at is None or now - emergency_at > 1.5:
+            emergency = None
+        approaches[approach] = {
+            "detections": detections,
+            "emergency": emergency,
+            "observed_at": observed_at,
+            "emergency_observed_at": emergency_at,
+        }
+    return {
+        "generated_at": now,
+        "frame_size": {"width": 1280, "height": 720},
+        "count_line_y": {
+            approach: configured_count_line_for(approach)
+            for approach in APPROACHES
+        },
+        "approaches": approaches,
+    }
+
+
 def apply_runtime_config(config):
-    """Hot-apply safe per-camera settings; source changes require restart."""
+    """Hot-apply per-camera settings and reopen only cameras whose source changed."""
+    resolved_sources = _resolve_video_sources()
+    with _state_lock:
+        emergency_approach = (
+            STATE.get("emergency", {}).get("approach")
+            if STATE.get("emergency", {}).get("active") else None
+        )
+    applied_sources = []
+    pending_sources = []
     for approach in APPROACHES:
         camera = config.get("cameras", {}).get(approach, {})
         if "count_line_y" in camera:
             _runtime[approach]["tracker"].line_y = camera["count_line_y"]
+        runtime = _runtime[approach]
+        next_info = resolved_sources[approach]
+        with runtime["lock"]:
+            old_info = runtime.get("video_info")
+            changed = old_info is not None and (
+                old_info.get("path") != next_info.get("path")
+                or old_info.get("is_demo_feed") != next_info.get("is_demo_feed")
+            )
+            if old_info is None or changed:
+                if changed and emergency_approach == approach:
+                    runtime["pending_video_info"] = dict(next_info)
+                    pending_sources.append(approach)
+                else:
+                    runtime["video_info"] = dict(next_info)
+                    runtime["pending_video_info"] = None
+                    applied_sources.append(approach)
+            if changed:
+                if emergency_approach != approach:
+                    runtime["source_generation"] = runtime.get("source_generation", 0) + 1
+                    runtime["camera_status"] = "reconfiguring"
+                    runtime["last_error"] = None
+                    runtime["frame"] = None
+        if old_info is None or (changed and emergency_approach != approach):
+            with _state_lock:
+                STATE["frames"][approach] = None
+                STATE["approaches"][approach]["is_demo_feed"] = next_info["is_demo_feed"]
+                STATE["approaches"][approach]["source_label"] = (
+                    os.path.basename(str(next_info["path"]))
+                    if not isinstance(next_info["path"], int)
+                    else f"Camera {next_info['path']}"
+                )
     _refresh_forecasts()
+    return {"applied": applied_sources, "pending": pending_sources}
 
 
 def get_performance_snapshot():
@@ -2081,6 +2110,12 @@ def get_camera_settings():
         override = config.get("cameras", {}).get(approach, {})
         settings[approach] = {
             "source": str(override.get("source") or resolved[approach]["path"]),
+            "active_source": str((_runtime[approach].get("video_info") or resolved[approach])["path"]),
+            "status": _runtime[approach].get("camera_status", "starting"),
+            "pending_source": (
+                str(_runtime[approach]["pending_video_info"]["path"])
+                if _runtime[approach].get("pending_video_info") else None
+            ),
             "is_demo_feed": resolved[approach]["is_demo_feed"],
             "count_line_y": configured_count_line_for(approach),
             "lanes": lane_regions_for(approach) or {},

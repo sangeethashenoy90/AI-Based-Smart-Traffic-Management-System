@@ -1,5 +1,267 @@
 let previousEmergencyEventId = null;
 let emergencyAudioContext = null;
+const cameraRoads = ["North", "South", "East", "West"];
+let latestDetectionSnapshot = null;
+const DETECTION_OVERLAY_MAX_AGE_MS = 1500;
+const detectionOverlayCache = Object.fromEntries(cameraRoads.map(road => [road, {
+    normal: new Map(),
+    emergency: null,
+}]));
+const detectionOverlayRevision = Object.fromEntries(cameraRoads.map(road => [road, 0]));
+const renderedOverlaySignature = Object.fromEntries(cameraRoads.map(road => [road, ""]));
+
+function cacheDetectionResult(road, kind, value, observedAt, snapshotAt, requestStartedAt, receivedAt) {
+    if (!value || !Number.isFinite(Number(observedAt)) || !Number.isFinite(Number(snapshotAt))) return;
+    const observed = Number(observedAt);
+    const ageAtSnapshot = Math.max(0, (Number(snapshotAt) - observed) * 1000);
+    const requestHalfTime = Math.max(0, receivedAt - requestStartedAt) / 2;
+    const remainingLifetime = DETECTION_OVERLAY_MAX_AGE_MS - ageAtSnapshot - requestHalfTime;
+    if (remainingLifetime <= 0) return;
+
+    const previous = detectionOverlayCache[road][kind];
+    // Polling returns the same inference result many times. Only a newer
+    // backend observation may replace it or extend its visible lifetime.
+    if (previous && observed <= previous.observedAt) return;
+
+    detectionOverlayCache[road][kind] = {
+        value,
+        observedAt: observed,
+        expiresAt: receivedAt + remainingLifetime,
+    };
+    detectionOverlayRevision[road] += 1;
+}
+
+function activeDetectionResult(road, kind, now) {
+    const entry = detectionOverlayCache[road][kind];
+    if (kind === "normal") {
+        for (const [trackId, track] of entry) {
+            if (now >= track.expiresAt) {
+                entry.delete(trackId);
+                detectionOverlayRevision[road] += 1;
+            }
+        }
+        return [...entry.values()].map(track => track.value);
+    }
+    return entry && now < entry.expiresAt ? entry.value : null;
+}
+
+function retainDetectionSnapshot(snapshot, requestStartedAt, receivedAt) {
+    const snapshotAt = Number(snapshot?.generated_at);
+    if (!Number.isFinite(snapshotAt)) return;
+
+    cameraRoads.forEach(road => {
+        const data = snapshot.approaches?.[road] || {};
+        if (Array.isArray(data.detections)) {
+            const requestHalfTime = Math.max(0, receivedAt - requestStartedAt) / 2;
+            data.detections.forEach((detection, index) => {
+                const age = Number(detection.track_age_seconds);
+                const id = detection.track_id == null
+                    ? `legacy:${detection.class || detection.vehicle_type || "vehicle"}:${index}`
+                    : String(detection.track_id);
+                const remainingLifetime = DETECTION_OVERLAY_MAX_AGE_MS
+                    - (Number.isFinite(age)
+                        ? Math.max(0, age * 1000)
+                        : Math.max(0, (snapshotAt - Number(data.observed_at)) * 1000))
+                    - requestHalfTime;
+                if (remainingLifetime <= 0) return;
+
+                const tracks = detectionOverlayCache[road].normal;
+                const previous = tracks.get(id)?.value;
+                const moved = !previous
+                    || previous.class !== detection.class
+                    || previous.vehicle_type !== detection.vehicle_type
+                    || previous.confidence !== detection.confidence
+                    || previous.box?.some((coordinate, i) => coordinate !== detection.box?.[i]);
+                tracks.set(id, {
+                    value: detection,
+                    expiresAt: receivedAt + remainingLifetime,
+                });
+                if (moved) detectionOverlayRevision[road] += 1;
+            });
+        }
+        if (data.emergency) {
+            cacheDetectionResult(
+                road, "emergency", data.emergency, data.emergency_observed_at,
+                snapshotAt, requestStartedAt, receivedAt
+            );
+        }
+    });
+}
+
+function showCameraFallback(road) {
+    const panel = document.getElementById(`${road.toLowerCase()}-camera-panel`);
+    const video = panel?.querySelector("video.native-road-video");
+    const fallback = panel?.querySelector("img.road-camera-fallback");
+    if (!video || !fallback) return;
+    video.classList.add("camera-source-hidden");
+    fallback.classList.remove("camera-source-hidden");
+    panel.querySelector(".camera-frame")?.classList.add("is-fallback");
+    if (fallback.dataset.sourceLabel !== (video.dataset.sourceLabel || "")) {
+        fallback.dataset.sourceLabel = video.dataset.sourceLabel || "";
+        fallback.src = `/video_feed/${encodeURIComponent(road)}?fallback=${encodeURIComponent(fallback.dataset.sourceLabel || "1")}`;
+    }
+}
+
+function updateCameraPlayback(road, info = {}) {
+    const panel = document.getElementById(`${road.toLowerCase()}-camera-panel`);
+    const video = panel?.querySelector("video.native-road-video");
+    const fallback = panel?.querySelector("img.road-camera-fallback");
+    if (!video || !fallback) return;
+    if (!video.dataset.fallbackBound) {
+        video.dataset.fallbackBound = "true";
+        video.addEventListener("error", () => showCameraFallback(road));
+        video.addEventListener("canplay", () => {
+            video.classList.remove("camera-source-hidden");
+            fallback.classList.add("camera-source-hidden");
+            panel.querySelector(".camera-frame")?.classList.remove("is-fallback");
+        });
+    }
+    const sourceLabel = String(info.source_label || "");
+    if (sourceLabel && video.dataset.sourceLabel !== sourceLabel) {
+        video.dataset.sourceLabel = sourceLabel;
+        video.classList.remove("camera-source-hidden");
+        fallback.classList.add("camera-source-hidden");
+        fallback.removeAttribute("src");
+        panel.querySelector(".camera-frame")?.classList.remove("is-fallback");
+        video.src = `/video_source/${encodeURIComponent(road)}?source=${encodeURIComponent(sourceLabel)}`;
+        video.load();
+    }
+    if (video.error) showCameraFallback(road);
+    if (video.playbackRate !== 1) video.playbackRate = 1;
+    if (video.paused && !video.error) video.play().catch(() => {});
+}
+
+function drawCameraOverlay(road) {
+    const key = road.toLowerCase();
+    const panel = document.getElementById(`${key}-camera-panel`);
+    const canvas = document.getElementById(`${key}-detection-overlay`);
+    if (!panel || !canvas) return;
+    const frame = panel.querySelector(".camera-frame");
+    const rect = canvas.getBoundingClientRect();
+    const video = panel.querySelector("video.native-road-video");
+    const ratio = window.devicePixelRatio || 1;
+    const width = rect.width;
+    const height = rect.height;
+    if (!width || !height) return;
+    const targetWidth = Math.round(width * ratio);
+    const targetHeight = Math.round(height * ratio);
+    const sourceSize = latestDetectionSnapshot?.frame_size || { width: 1280, height: 720 };
+    const videoWidth = Number(video?.videoWidth) || sourceSize.width;
+    const videoHeight = Number(video?.videoHeight) || sourceSize.height;
+    const lineY = Number(latestDetectionSnapshot?.count_line_y?.[road] ?? 0.72);
+    const now = performance.now();
+    const normalDetections = activeDetectionResult(road, "normal", now);
+    const emergencyDetection = activeDetectionResult(road, "emergency", now);
+    const isFallback = frame?.classList.contains("is-fallback") || false;
+    const signature = [
+        detectionOverlayRevision[road], targetWidth, targetHeight, ratio,
+        width, height, videoWidth, videoHeight,
+        sourceSize.width, sourceSize.height, lineY, isFallback,
+        Boolean(normalDetections?.length), Boolean(emergencyDetection),
+    ].join("|");
+    if (renderedOverlaySignature[road] === signature) return;
+
+    if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+    }
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    renderedOverlaySignature[road] = signature;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    if (isFallback) return;
+
+    // Detector coordinates are letterboxed to its fixed frame size. The
+    // browser independently contains the native video inside the camera
+    // frame, so map through both transforms instead of stretching x/y.
+    const detectorScale = Math.min(
+        sourceSize.width / videoWidth,
+        sourceSize.height / videoHeight
+    );
+    const detectorOffsetX = (sourceSize.width - videoWidth * detectorScale) / 2;
+    const detectorOffsetY = (sourceSize.height - videoHeight * detectorScale) / 2;
+    const displayScale = Math.min(width / videoWidth, height / videoHeight);
+    const displayWidth = videoWidth * displayScale;
+    const displayHeight = videoHeight * displayScale;
+    const displayOffsetX = (width - displayWidth) / 2;
+    const displayOffsetY = (height - displayHeight) / 2;
+    const coordinateScale = displayScale / detectorScale;
+    const coordinateOffsetX = displayOffsetX - detectorOffsetX * coordinateScale;
+    const coordinateOffsetY = displayOffsetY - detectorOffsetY * coordinateScale;
+    context.save();
+    context.beginPath();
+    context.rect(displayOffsetX, displayOffsetY, displayWidth, displayHeight);
+    context.clip();
+    if (Number.isFinite(lineY)) {
+        const y = coordinateOffsetY + lineY * sourceSize.height * coordinateScale;
+        context.strokeStyle = "#00e676";
+        context.lineWidth = 3;
+        context.shadowColor = "rgba(0, 230, 118, 0.9)";
+        context.shadowBlur = 5;
+        context.beginPath();
+        context.moveTo(displayOffsetX, y);
+        context.lineTo(displayOffsetX + displayWidth, y);
+        context.stroke();
+    }
+
+    const drawBox = (detection, color, fallbackLabel) => {
+        if (!detection?.box || detection.box.length !== 4) return;
+        const [x1, y1, x2, y2] = detection.box.map(Number);
+        if (![x1, y1, x2, y2].every(Number.isFinite)) return;
+        const left = coordinateOffsetX + x1 * coordinateScale;
+        const top = coordinateOffsetY + y1 * coordinateScale;
+        const right = coordinateOffsetX + x2 * coordinateScale;
+        const bottom = coordinateOffsetY + y2 * coordinateScale;
+        if (right <= left || bottom <= top) return;
+        context.save();
+        context.strokeStyle = color;
+        context.lineWidth = 2.5;
+        context.strokeRect(left, top, right - left, bottom - top);
+        const confidence = Number(detection.confidence);
+        const confidenceText = Number.isFinite(confidence) ? ` ${(confidence * 100).toFixed(0)}%` : "";
+        const trackLabel = detection.track_id == null ? "" : ` #${detection.track_id}`;
+        const label = `${String(detection.vehicle_type || detection.class || fallbackLabel).replaceAll("_", " ").toUpperCase()}${trackLabel}${confidenceText}`;
+        context.font = "700 12px system-ui, sans-serif";
+        const labelWidth = Math.min(displayWidth, context.measureText(label).width + 10);
+        const labelX = Math.min(
+            Math.max(displayOffsetX, left),
+            displayOffsetX + displayWidth - labelWidth
+        );
+        const labelY = top - 19 >= displayOffsetY ? top - 19 : top;
+        context.fillStyle = color;
+        context.fillRect(labelX, labelY, labelWidth, 18);
+        context.fillStyle = "#fff";
+        context.fillText(label, labelX + 5, labelY + 13, Math.max(0, labelWidth - 10));
+        context.restore();
+    };
+
+    (normalDetections || []).forEach(item => drawBox(item, "#00e676", "VEHICLE"));
+    if (emergencyDetection) drawBox(emergencyDetection, "#ff3030", "EMERGENCY VEHICLE");
+    context.restore();
+}
+
+function renderCameraOverlays() {
+    cameraRoads.forEach(drawCameraOverlay);
+    requestAnimationFrame(renderCameraOverlays);
+}
+
+async function pollDetectionSnapshot() {
+    const requestStartedAt = performance.now();
+    try {
+        const response = await fetch("/api/detections", { cache: "no-store" });
+        if (!response.ok) throw new Error(`Detection status ${response.status}`);
+        const snapshot = await response.json();
+        const receivedAt = performance.now();
+        latestDetectionSnapshot = snapshot;
+        retainDetectionSnapshot(snapshot, requestStartedAt, receivedAt);
+    } catch (error) {
+        // Preserve the last configured line and cached detections; per-result
+        // monotonic expiry in the overlay cache removes genuinely stale boxes.
+    } finally {
+        window.setTimeout(pollDetectionSnapshot, 250);
+    }
+}
 
 function setText(id, value) {
     const element = document.getElementById(id);
@@ -116,6 +378,7 @@ function updateSignalCard(road, signal, emergency) {
 function updateCameraCard(road, info, signal, emergency) {
     const key = road.toLowerCase();
     const panel = document.getElementById(`${key}-camera-panel`);
+    updateCameraPlayback(road, info);
     const phase = signal.phase || "green";
     const active = signal.approach === road && phase === "green";
     const yellow = signal.approach === road && phase === "yellow";
@@ -332,9 +595,13 @@ function renderForecasts(data) {
 let trendChartData = null;
 let trendChartPeriod = "daily";
 let trendChartResizeObserver = null;
+let trendChartWidth = 0;
+let analyticsCache = null;
+let analyticsRequest = null;
 const trendRoads = ["North", "South", "East", "West"];
 const trendColors = ["#42b7e8", "#42c58a", "#edae4b", "#9c83f5"];
 const svgNamespace = "http://www.w3.org/2000/svg";
+const trafficCountValue = value => value === null || value === undefined || value === "" ? NaN : Number(value);
 
 function svgNode(tag, attributes = {}) {
     const node = document.createElementNS(svgNamespace, tag);
@@ -350,109 +617,161 @@ function trendPeriodLabel(value, period, long = false) {
     }
     const [year, month, day] = value.split("-").map(Number);
     const date = new Date(year, month - 1, day);
-    return long ? date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
-        : date.toLocaleDateString([], { month: "short", day: "numeric" });
-}
-
-function trendCalendarKey(date) {
-    const pad = value => String(value).padStart(2, "0");
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-function trendTimeAxis(rows, period, generatedAt) {
-    const reference = new Date(generatedAt || Date.now());
-    if (!Number.isFinite(reference.getTime())) return [...new Set(rows.map(row => row.period))].sort();
-    const labels = [];
-    if (period === "daily") {
-        const hour = new Date(reference);
-        hour.setMinutes(0, 0, 0);
-        hour.setHours(hour.getHours() - 23);
-        for (let index = 0; index < 24; index += 1) {
-            const value = new Date(hour);
-            value.setHours(hour.getHours() + index);
-            labels.push(`${trendCalendarKey(value)} ${String(value.getHours()).padStart(2, "0")}:00`);
-        }
-    } else {
-        const day = new Date(reference.getFullYear(), reference.getMonth(), period === "monthly" ? 1 : reference.getDate() - 6);
-        const finalDay = new Date(reference.getFullYear(), reference.getMonth(), reference.getDate());
-        while (day <= finalDay) {
-            labels.push(trendCalendarKey(day));
-            day.setDate(day.getDate() + 1);
-        }
+    if (long) return date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    if (period === "weekly") {
+        return `${date.toLocaleDateString([], { weekday: "short" })} ${date.getDate()}`;
     }
-    return [...new Set([...labels, ...rows.map(row => row.period)])].sort();
+    return date.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function trendTimeAxis(rows) {
+    // Only actual periods returned by MySQL get a category. No empty buckets
+    // are added, so gaps in the data stay visibly absent rather than zero.
+    return [...new Set(rows.map(row => row.period))].sort();
+}
+
+function observeTrendChart(root) {
+    if (trendChartResizeObserver || typeof ResizeObserver === "undefined") return;
+    trendChartResizeObserver = new ResizeObserver(() => {
+        if (!trendChartData || !root.isConnected) return;
+        const width = Math.max(300, Math.round(root.clientWidth || root.getBoundingClientRect().width || 640));
+        if (Math.abs(width - trendChartWidth) >= 2) renderTrend(trendChartData, trendChartPeriod);
+    });
+    trendChartResizeObserver.observe(root);
 }
 
 function renderTrend(data, period) {
     const root = document.getElementById("trend-chart");
     if (!root) return;
+    const width = Math.max(300, Math.round(root.clientWidth || root.getBoundingClientRect().width || 640));
+    if (data === trendChartData && period === trendChartPeriod
+        && Math.abs(width - trendChartWidth) < 2 && root.childElementCount) return;
     trendChartData = data;
     trendChartPeriod = period;
+    trendChartWidth = width;
     const rows = data.trends?.[period] || [];
-    const periods = trendTimeAxis(rows, period, data.generated_at);
+    const periods = trendTimeAxis(rows);
     root.replaceChildren();
-    if (trendChartResizeObserver) trendChartResizeObserver.disconnect();
+    observeTrendChart(root);
+    if (!rows.length) {
+        const empty = document.createElement("p");
+        empty.className = "trend-empty";
+        empty.textContent = "No stored MySQL observations for this period.";
+        root.appendChild(empty);
+        trendRoads.forEach(road => {
+            const legend = document.getElementById(`trend-legend-${road.toLowerCase()}`);
+            const note = legend?.querySelector("small");
+            if (note) {
+                note.hidden = false;
+                note.textContent = "no observations";
+            }
+        });
+        const summary = document.getElementById("trend-period-summary");
+        if (summary) summary.textContent = "No stored observations for this period";
+        return;
+    }
     const shell = document.createElement("div");
     shell.className = "trend-chart-shell";
     const tooltip = document.createElement("div");
     tooltip.className = "trend-tooltip";
     tooltip.setAttribute("role", "status");
     tooltip.hidden = true;
-    const width = Math.max(300, Math.round(root.clientWidth || root.getBoundingClientRect().width || 640));
-    const height = width < 480 ? 340 : 390;
-    const margin = { top: 42, right: 22, bottom: 70, left: 76 };
+    // A fixed viewBox height keeps the plot dimensions identical across the
+    // Daily, Weekly and Monthly filters at the same viewport size.
+    const height = 420;
+    const margin = { top: 48, right: 22, bottom: 58, left: 74 };
     const plotWidth = width - margin.left - margin.right;
     const plotHeight = height - margin.top - margin.bottom;
     const groupWidth = plotWidth / Math.max(1, periods.length);
     const xFor = index => margin.left + (index + 0.5) * groupWidth;
-    const values = rows.map(row => Number(row.total)).filter(value => Number.isFinite(value) && value >= 0);
+    // Size each grouped set for the densest supported period (31 days). The
+    // group centers follow the selected period count, but each bar keeps the
+    // same width when switching between daily, weekly, and monthly views.
+    const densestPeriodSlot = plotWidth / 31;
+    const barGap = Math.min(0.7, densestPeriodSlot * 0.025);
+    const barWidth = Math.max(1.35, Math.min(9, (densestPeriodSlot - barGap * 3) * 0.96 / trendRoads.length));
+    const approachSlot = barWidth + barGap;
+    const values = rows.map(row => trafficCountValue(row.total)).filter(value => Number.isFinite(value) && value >= 0);
     const maxValue = Math.max(1, ...values);
     const step = Math.max(1, Math.ceil(maxValue / 4));
     const yMaximum = step * 4;
     const yFor = value => margin.top + plotHeight - (value / yMaximum) * plotHeight;
     const svg = svgNode("svg", {
         class: "traffic-trend-svg", viewBox: `0 0 ${width} ${height}`, role: "group",
-        "aria-label": `${period} grouped vehicle passage counts for North, South, East and West approaches`
+        "aria-label": `${period} average recorded vehicle counts for North, South, East and West approaches`
     });
     const defs = svgNode("defs");
+
     trendRoads.forEach((road, index) => {
-        const gradient = svgNode("linearGradient", { id: `trend-fill-${index}`, x1: "0", x2: "0", y1: "0", y2: "1" });
-        gradient.append(svgNode("stop", { offset: "0%", "stop-color": trendColors[index], "stop-opacity": "0.98" }));
-        gradient.append(svgNode("stop", { offset: "100%", "stop-color": trendColors[index], "stop-opacity": "0.78" }));
+        const gradient = svgNode("linearGradient", {
+            id: `trend-fill-${index}`,
+            x1: "0",
+            x2: "0",
+            y1: "0",
+            y2: "1"
+        });
+
+        gradient.append(
+            svgNode("stop", {
+                offset: "0%",
+                "stop-color": trendColors[index],
+                "stop-opacity": "1"
+            }),
+            svgNode("stop", {
+                offset: "100%",
+                "stop-color": trendColors[index],
+                "stop-opacity": "0.65"
+            })
+        );
+
         defs.appendChild(gradient);
     });
+
     svg.appendChild(defs);
 
     for (let tick = 0; tick <= 4; tick += 1) {
         const value = yMaximum - step * tick;
         const y = yFor(value);
         svg.appendChild(svgNode("line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, class: "trend-gridline" }));
-        const label = svgNode("text", { x: margin.left - 8, y: y + 3, "text-anchor": "end", class: "trend-axis-label" });
+        const label = svgNode("text", { x: margin.left - 9, y: y + 4, "text-anchor": "end", class: "trend-axis-label trend-y-label" });
         label.textContent = value.toLocaleString();
         svg.appendChild(label);
     }
     const axisTitle = svgNode("text", {
-        x: margin.left, y: 22, "text-anchor": "start", class: "trend-axis-title"
+        x: margin.left / 2, y: 24, "text-anchor": "middle", class: "trend-axis-title"
     });
     axisTitle.textContent = "Vehicles";
     svg.appendChild(axisTitle);
 
-    const minimumLabelSpacing = period === "daily" ? 92 : 84;
-    const labelCount = Math.min(periods.length, Math.max(2, Math.floor(plotWidth / minimumLabelSpacing)));
-    const labelIndexes = new Set(labelCount <= 1
-        ? [0]
-        : Array.from({ length: labelCount }, (_, index) =>
-            Math.round(index * (periods.length - 1) / (labelCount - 1))));
+    const rotateLabelsAt = { daily: 52, weekly: 58, monthly: 62 }[period] || 52;
+    const rotateLabels = groupWidth < rotateLabelsAt;
     periods.forEach((value, index) => {
-        if (!labelIndexes.has(index)) return;
-        const anchor = index === 0 ? "start" : index === periods.length - 1 ? "end" : "middle";
-        const label = svgNode("text", { x: xFor(index), y: height - 24, "text-anchor": anchor, class: "trend-axis-label" });
+        const x = xFor(index);
+        const y = height - 22;
+        const label = svgNode("text", {
+            x,
+            y,
+            "text-anchor": "middle",
+            class: `trend-axis-label trend-x-label${rotateLabels ? " trend-x-label-rotated" : ""}`
+        });
+        if (rotateLabels) label.setAttribute("transform", `rotate(-90 ${x} ${y})`);
         label.textContent = trendPeriodLabel(value, period);
         svg.appendChild(label);
     });
 
-    const showTooltip = (event, road, value, periodLabel) => {
-        tooltip.textContent = `${road} · ${Number(value).toLocaleString()} vehicles · ${trendPeriodLabel(periodLabel, period, true)}`;
+    const showTooltip = (event, road, roadIndex, value, periodLabel, sampleCount) => {
+        const formattedValue = Number(value).toLocaleString([], { maximumFractionDigits: 2 });
+        const heading = document.createElement("strong");
+        heading.className = "trend-tooltip-heading";
+        heading.textContent = road;
+        const amount = document.createElement("span");
+        amount.className = "trend-tooltip-value";
+        amount.textContent = `${formattedValue} vehicles`;
+        const detail = document.createElement("small");
+        detail.className = "trend-tooltip-detail";
+        detail.textContent = `${trendPeriodLabel(periodLabel, period, true)} · ${sampleCount} stored samples`;
+        tooltip.replaceChildren(heading, amount, detail);
+        tooltip.style.setProperty("--trend-color", trendColors[roadIndex]);
         tooltip.hidden = false;
         const bounds = shell.getBoundingClientRect();
         const targetBounds = event.currentTarget.getBoundingClientRect();
@@ -470,27 +789,36 @@ function renderTrend(data, period) {
             legendNote.textContent = approachRows.length > 0 ? "" : "no observations";
         }
         if (legend) legend.setAttribute("aria-label", `${road}${approachRows.length ? " observations available" : " has no observations in this period"}`);
-        const byPeriod = new Map(approachRows.map(row => [row.period, Number(row.total)]));
+        const byPeriod = new Map(approachRows.map(row => [row.period, {
+            value: trafficCountValue(row.total),
+            samples: Number(row.samples) || 0
+        }]));
         periods.forEach((periodValue, periodIndex) => {
-            const count = byPeriod.get(periodValue);
+            const observation = byPeriod.get(periodValue);
+            const count = observation?.value;
             if (!Number.isFinite(count) || count < 0) return;
-            const barSlot = groupWidth * 0.98 / trendRoads.length;
-            const barWidth = barSlot * 0.96;
-            const groupStart = margin.left + periodIndex * groupWidth + (groupWidth - barSlot * trendRoads.length) / 2;
-            const barX = groupStart + roadIndex * barSlot + (barSlot - barWidth) / 2;
+            const groupWidth = approachSlot * trendRoads.length - barGap;
+            const groupStart = xFor(periodIndex) - groupWidth / 2;
+            const barX = groupStart + roadIndex * approachSlot;
             const barY = yFor(count);
             const barHeight = margin.top + plotHeight - barY;
             const bar = svgNode("rect", {
-                x: barX, y: barY, width: barWidth, height: Math.max(0, barHeight), rx: Math.min(6, barWidth * 0.24),
-                fill: `url(#trend-fill-${roadIndex})`, class: `trend-bar trend-series-${roadIndex}`,
-                tabindex: "0", role: "button",
-                "aria-label": `${road}, ${count.toLocaleString()} vehicles, ${trendPeriodLabel(periodValue, period, true)}`
+                x: barX,
+                y: barY,
+                width: barWidth,
+                height: Math.max(0, barHeight),
+                rx: Math.min(7, barWidth / 2),
+                fill: `url(#trend-fill-${roadIndex})`,
+                class: `trend-bar trend-series-${roadIndex} trend-road-${roadIndex}`,
+                tabindex: "0",
+                role: "button",
+                "aria-label": `${road}, average ${count.toLocaleString([], { maximumFractionDigits: 2 })} vehicles from ${observation.samples} stored samples, ${trendPeriodLabel(periodValue, period, true)}`
             });
-            bar.addEventListener("pointerenter", event => showTooltip(event, road, count, periodValue));
-            bar.addEventListener("pointermove", event => showTooltip(event, road, count, periodValue));
-            bar.addEventListener("click", event => showTooltip(event, road, count, periodValue));
+            bar.addEventListener("pointerenter", event => showTooltip(event, road, roadIndex, count, periodValue, observation.samples));
+            bar.addEventListener("pointermove", event => showTooltip(event, road, roadIndex, count, periodValue, observation.samples));
+            bar.addEventListener("click", event => showTooltip(event, road, roadIndex, count, periodValue, observation.samples));
             bar.addEventListener("pointerleave", () => { tooltip.hidden = true; });
-            bar.addEventListener("focus", event => showTooltip(event, road, count, periodValue));
+            bar.addEventListener("focus", event => showTooltip(event, road, roadIndex, count, periodValue, observation.samples));
             bar.addEventListener("blur", () => { tooltip.hidden = true; });
             svg.appendChild(bar);
         });
@@ -500,19 +828,29 @@ function renderTrend(data, period) {
     viewport.className = "trend-chart-viewport";
     viewport.appendChild(shell);
     root.appendChild(viewport);
-    if (typeof ResizeObserver !== "undefined") {
-        trendChartResizeObserver = new ResizeObserver(() => {
-            if (trendChartData && root.isConnected) renderTrend(trendChartData, trendChartPeriod);
-        });
-        trendChartResizeObserver.observe(root);
+    const sampleCount = rows.reduce((sum, row) => sum + (Number(row.samples) || 0), 0);
+    const summary = document.getElementById("trend-period-summary");
+    if (summary) {
+        summary.textContent = periods.length
+            ? `${periods.length} recorded ${period === "daily" ? "hours" : "days"} · ${sampleCount.toLocaleString()} MySQL samples`
+            : "No stored observations for this period";
     }
 }
 
+function setAnalyticsLoading(loading) {
+    const indicator = document.getElementById("trend-loading");
+    if (indicator) indicator.hidden = !loading;
+}
+
 async function updateAnalytics() {
+    if (analyticsRequest) return analyticsRequest;
+    setAnalyticsLoading(true);
+    const request = (async () => {
     try {
         const response = await fetch("/api/analytics", { cache: "no-store" });
         if (!response.ok) throw new Error("Analytics database query failed.");
         const data = await response.json();
+        analyticsCache = data;
         const leader = data.busiest_approach;
         setText("busiest-approach", leader
             ? `Current busiest: ${leader.approach} (${leader.visible_vehicles} visible vehicles, live camera)`
@@ -532,7 +870,25 @@ async function updateAnalytics() {
     } catch (error) {
         setText("analytics-updated", "Analytics unavailable");
         document.getElementById("forecast-grid").textContent = error.message;
+    } finally {
+        setAnalyticsLoading(false);
     }
+    })();
+    analyticsRequest = request;
+    try {
+        return await request;
+    } finally {
+        if (analyticsRequest === request) analyticsRequest = null;
+    }
+}
+
+function updateSelectedTrend() {
+    const period = document.getElementById("trend-period")?.value || "daily";
+    if (analyticsCache) {
+        renderTrend(analyticsCache, period);
+        return;
+    }
+    updateAnalytics();
 }
 
 async function updatePerformance() {
@@ -601,10 +957,13 @@ async function updatePerformance() {
 
 async function updateDashboard() {
     try {
+        const requestStartedAt = performance.now();
         const response = await fetch("/api/state", { cache: "no-store" });
         if (!response.ok) throw new Error("Failed to fetch traffic data");
         const data = await response.json();
-        window.TrafficSignalClock?.sync(data.signal, data.emergency);
+        window.TrafficSignalClock?.sync(
+            data.signal, data.emergency, data.server_time, requestStartedAt
+        );
         updateSignalTimingFacts(data);
         updateTopStats(data);
         updateRoadCards(data);
@@ -624,9 +983,12 @@ async function updateDashboard() {
     }
 }
 
+cameraRoads.forEach(road => updateCameraPlayback(road));
+pollDetectionSnapshot();
+renderCameraOverlays();
 updateDashboard();
 setInterval(updateDashboard, 2000);
-document.getElementById("trend-period")?.addEventListener("change", updateAnalytics);
+document.getElementById("trend-period")?.addEventListener("change", updateSelectedTrend);
 updateAnalytics();
 updatePerformance();
 updateLatestEmergencyTimestamp();

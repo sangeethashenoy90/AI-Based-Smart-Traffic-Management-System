@@ -50,7 +50,7 @@ def test_dashboard_monitoring_and_analytics_apis(monkeypatch):
     })
     monkeypatch.setattr(db_operations, "get_prediction_history", lambda days: [])
     monkeypatch.setattr(db_operations, "get_peak_hour_data", lambda days: [])
-    monkeypatch.setattr(db_operations, "get_passage_trends", lambda period: [])
+    monkeypatch.setattr(db_operations, "get_traffic_count_trends", lambda period: [])
     client = create_app().test_client()
     assert client.get("/api/performance").json["memory"]["process_rss_mb"] == 100
     analytics = client.get("/api/analytics")

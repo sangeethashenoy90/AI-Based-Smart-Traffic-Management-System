@@ -38,8 +38,8 @@ def fit_frame(frame, width=1280, height=720):
     )
 
 
-def detection_size_for_frame(frame, base_size=320, detailed_size=640, portrait_threshold=0.75):
-    """Use more detector pixels for portrait footage where vehicles shrink."""
+def detection_size_for_frame(frame, base_size=640, detailed_size=640, portrait_threshold=0.75):
+    """Use 640-pixel inference for vehicle visibility across all feed aspects."""
     height, width = frame.shape[:2]
     if height > 0 and width / height < portrait_threshold:
         return detailed_size

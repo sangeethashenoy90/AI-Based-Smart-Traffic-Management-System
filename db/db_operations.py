@@ -274,19 +274,49 @@ def get_peak_hour_data(days=30):
 
 def get_passage_trends(period="daily", limit=14):
     periods = {
-        "daily": ("DATE_FORMAT(crossed_at, '%Y-%m-%d')", 14),
-        "weekly": ("DATE_FORMAT(DATE_SUB(DATE(crossed_at), INTERVAL WEEKDAY(crossed_at) DAY), '%Y-%m-%d')", 84),
-        "monthly": ("DATE_FORMAT(crossed_at, '%Y-%m')", 365),
+        # Daily shows hourly counts across the latest rolling 24-hour window.
+        "daily": ("DATE_FORMAT(crossed_at, '%Y-%m-%d %H:00')", "DATE_SUB(NOW(), INTERVAL 24 HOUR)", 24),
+        # Weekly shows one observed count per calendar day across the latest week.
+        "weekly": ("DATE_FORMAT(crossed_at, '%Y-%m-%d')", "DATE_SUB(CURDATE(), INTERVAL 6 DAY)", 7),
+        # Monthly retains each observed day for the current calendar month.
+        "monthly": ("DATE_FORMAT(crossed_at, '%Y-%m-%d')", "DATE_FORMAT(CURDATE(), '%Y-%m-01')", 31),
     }
     if period not in periods:
         raise ValueError("Unsupported trend period")
-    expression, days = periods[period]
+    expression, start_expression, period_limit = periods[period]
+    end_clause = "AND crossed_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY)" if period == "weekly" else ""
     return _run_query(
         f"""SELECT {expression} AS period, approach, COUNT(*) AS total
             FROM vehicle_passages
-            WHERE crossed_at >= DATE_SUB(NOW(), INTERVAL %s DAY)
+            WHERE crossed_at >= {start_expression} {end_clause}
             GROUP BY period, approach ORDER BY period, approach LIMIT %s""",
-        (days, limit * 4), fetch=True,
+        (period_limit * 4,), fetch=True,
+    ) or []
+
+
+def get_traffic_count_trends(period="daily"):
+    """Return average observed vehicle counts from stored density samples.
+
+    These are camera measurements, not distinct passage events. Grouping the
+    actual per-approach samples also keeps approaches visible when a camera
+    has detections but its passage counter has not recorded a line crossing.
+    """
+    periods = {
+        "daily": ("DATE_FORMAT(recorded_at, '%Y-%m-%d %H:00')", "DATE_SUB(NOW(), INTERVAL 24 HOUR)", 24),
+        "weekly": ("DATE_FORMAT(recorded_at, '%Y-%m-%d')", "DATE_SUB(CURDATE(), INTERVAL 6 DAY)", 7),
+        "monthly": ("DATE_FORMAT(recorded_at, '%Y-%m-%d')", "DATE_FORMAT(CURDATE(), '%Y-%m-01')", 31),
+    }
+    if period not in periods:
+        raise ValueError("Unsupported trend period")
+    expression, start_expression, period_limit = periods[period]
+    end_clause = "AND recorded_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY)" if period == "weekly" else ""
+    return _run_query(
+        f"""SELECT {expression} AS period, approach,
+                  ROUND(AVG(vehicle_count), 2) AS total, COUNT(*) AS samples
+           FROM traffic_density
+           WHERE recorded_at >= {start_expression} {end_clause}
+           GROUP BY period, approach ORDER BY period, approach LIMIT %s""",
+        (period_limit * 4,), fetch=True,
     ) or []
 
 

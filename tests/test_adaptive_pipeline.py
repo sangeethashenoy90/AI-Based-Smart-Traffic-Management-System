@@ -41,7 +41,7 @@ def test_portrait_camera_frames_are_letterboxed_instead_of_stretched():
     assert np.all(fitted[:, 842:] == 0)
     assert np.all(fitted[:, 437:842] == 127)
     assert detection_size_for_frame(source) == 640
-    assert detection_size_for_frame(np.zeros((720, 1280, 3), dtype=np.uint8)) == 320
+    assert detection_size_for_frame(np.zeros((720, 1280, 3), dtype=np.uint8)) == 640
 
 
 def test_configured_video_sources_assign_four_distinct_normal_videos(monkeypatch):
@@ -52,6 +52,68 @@ def test_configured_video_sources_assign_four_distinct_normal_videos(monkeypatch
     assert len(set(paths)) == 4
     assert all(path.is_file() for path in paths)
     assert all(not sources[road]["is_demo_feed"] for road in traffic_engine.APPROACHES)
+    assert all(traffic_engine._runtime[road]["tracker"].line_axis == "y"
+               for road in traffic_engine.APPROACHES)
+
+
+def test_camera_source_config_only_reconfigures_the_changed_approach(monkeypatch):
+    monkeypatch.setattr(traffic_engine, "get_config", lambda: {"cameras": {}})
+    current = traffic_engine._resolve_video_sources()
+    for road in traffic_engine.APPROACHES:
+        monkeypatch.setitem(traffic_engine._runtime[road], "video_info", dict(current[road]))
+        monkeypatch.setitem(traffic_engine._runtime[road], "source_generation", 0)
+    north_source = "data/traffic_videos/traffic1.mp4"
+    config = {
+        "cameras": {
+            road: {"source": str(current[road]["path"]), "count_line_y": 0.72}
+            for road in traffic_engine.APPROACHES
+        }
+    }
+    config["cameras"]["North"]["source"] = north_source
+    monkeypatch.setattr(traffic_engine, "get_config", lambda: config)
+    monkeypatch.setattr(traffic_engine, "_refresh_forecasts", lambda: None)
+    before = {
+        road: traffic_engine._runtime[road].get("source_generation", 0)
+        for road in traffic_engine.APPROACHES
+    }
+
+    traffic_engine.apply_runtime_config(config)
+
+    assert traffic_engine._runtime["North"]["video_info"]["path"] == north_source
+    assert traffic_engine._runtime["North"]["source_generation"] == before["North"] + 1
+    for road in ("South", "East", "West"):
+        assert traffic_engine._runtime[road]["source_generation"] == before[road]
+
+
+def test_active_emergency_camera_source_change_waits_until_priority_clears(monkeypatch):
+    monkeypatch.setattr(traffic_engine, "get_config", lambda: {"cameras": {}})
+    current = traffic_engine._resolve_video_sources()
+    for road in traffic_engine.APPROACHES:
+        monkeypatch.setitem(traffic_engine._runtime[road], "video_info", dict(current[road]))
+        monkeypatch.setitem(traffic_engine._runtime[road], "source_generation", 0)
+        monkeypatch.setitem(traffic_engine._runtime[road], "pending_video_info", None)
+    monkeypatch.setitem(traffic_engine.STATE, "emergency", {
+        "active": True, "approach": "North", "vehicle_type": "ambulance",
+    })
+    config = {
+        "cameras": {
+            road: {"source": str(current[road]["path"]), "count_line_y": 0.72}
+            for road in traffic_engine.APPROACHES
+        }
+    }
+    desired_north = "data/traffic_videos/traffic1.mp4"
+    config["cameras"]["North"]["source"] = desired_north
+    monkeypatch.setattr(traffic_engine, "get_config", lambda: config)
+    monkeypatch.setattr(traffic_engine, "_refresh_forecasts", lambda: None)
+
+    result = traffic_engine.apply_runtime_config(config)
+
+    assert result["pending"] == ["North"]
+    assert traffic_engine._runtime["North"]["video_info"]["path"] == current["North"]["path"]
+    assert traffic_engine._runtime["North"]["pending_video_info"]["path"] == desired_north
+    assert traffic_engine._runtime["North"]["source_generation"] == 0
+    assert all(traffic_engine._runtime[road]["source_generation"] == 0
+               for road in ("South", "East", "West"))
 
 
 def test_green_allocation_increases_with_smoothed_demand_and_empty_gets_minimum():
@@ -143,7 +205,9 @@ def test_sequence_priority_and_green_allocations_recalculate_from_new_demand(mon
     first = traffic_engine._build_sequence_plan(traffic)
     assert [phase["approach"] for phase in first] == ["South", "West", "East", "North"]
     assert sorted(phase["approach"] for phase in first) == sorted(traffic_engine.APPROACHES)
-    assert first[0]["duration"] > first[-1]["duration"]
+    assert {phase["approach"]: phase["duration"] for phase in first} == {
+        "North": 15, "South": 40, "East": 25, "West": 40
+    }
 
     changed = {road: dict(data) for road, data in traffic.items()}
     changed["North"].update(control_count=15, total=15, density="High")
@@ -185,7 +249,7 @@ def test_signal_sequence_uses_smoothed_measurements_not_historical_forecasts(mon
     assert plan[0]["approach"] == "South"
     durations = {phase["approach"]: phase["duration"] for phase in plan}
     assert durations["North"] == 15
-    assert durations["East"] == 10
+    assert durations["East"] == 15
 
 
 def test_projected_waits_include_clearance_and_each_scheduled_approach():
@@ -204,10 +268,10 @@ def test_projected_waits_include_clearance_and_each_scheduled_approach():
     all_red_waits = traffic_engine._waiting_times_for_transition(
         plan, "all_red", 0.5, 3, 1, target_index=1
     )
-    assert all_red_waits == {"North": None, "South": 0.5, "East": 19.5, "West": 33.5}
+    assert all_red_waits == {"North": 47.5, "South": 0.5, "East": 19.5, "West": 33.5}
 
 
-def test_red_waits_mark_served_approaches_calculating_until_next_round_is_known():
+def test_red_waits_cover_all_approaches_through_the_round_schedule():
     plan = [
         {"approach": "South", "duration": 16},
         {"approach": "West", "duration": 12},
@@ -215,7 +279,7 @@ def test_red_waits_mark_served_approaches_calculating_until_next_round_is_known(
         {"approach": "East", "duration": 10},
     ]
     waits = traffic_engine._waiting_times_for_plan(plan, 20, 3, 1, current_index=2)
-    assert waits == {"North": 0, "South": None, "East": 24.0, "West": None}
+    assert waits == {"North": 0, "South": 38.0, "East": 24.0, "West": 58.0}
 
 
 def test_round_recalculation_only_runs_after_fourth_turn_and_uses_new_plan():
@@ -261,6 +325,12 @@ def test_green_yellow_all_red_next_green_phase_clock_sequence():
     clock.start(14)
     assert phase == "green"
     assert clock.remaining() == 14
+
+
+def test_signal_state_snapshot_includes_server_clock_anchor():
+    snapshot = traffic_engine.get_state_snapshot()
+    assert isinstance(snapshot["server_time"], (int, float))
+    assert snapshot["signal"]["updated_at"] > 0
 
 
 @pytest.mark.parametrize("approach", ("North", "South", "East", "West"))

@@ -4,19 +4,29 @@
     let signal = null;
     let emergency = null;
     let synchronizedAt = 0;
+    let snapshotAgeAtSync = 0;
 
-    function sync(nextSignal, nextEmergency) {
+    function sync(nextSignal, nextEmergency, serverTime, requestStartedAt) {
         signal = nextSignal || null;
         emergency = nextEmergency || null;
         const timestamp = Number(signal?.updated_at);
-        synchronizedAt = Number.isFinite(timestamp) && timestamp > 0
-            ? timestamp * 1000
-            : Date.now();
+        const serverSnapshotTime = Number(serverTime);
+        const clientNow = performance.now();
+        const roundTrip = Number.isFinite(Number(requestStartedAt))
+            ? Math.max(0, clientNow - Number(requestStartedAt))
+            : 0;
+        snapshotAgeAtSync = Number.isFinite(timestamp) && timestamp > 0
+            && Number.isFinite(serverSnapshotTime) && serverSnapshotTime > 0
+            ? Math.max(0, serverSnapshotTime - timestamp) + roundTrip / 2000
+            : 0;
+        synchronizedAt = clientNow;
         render();
     }
 
     function elapsedSeconds() {
-        return signal ? Math.max(0, (Date.now() - synchronizedAt) / 1000) : 0;
+        return signal
+            ? snapshotAgeAtSync + Math.max(0, (performance.now() - synchronizedAt) / 1000)
+            : 0;
     }
 
     function remainingSeconds() {
@@ -50,7 +60,7 @@
                 return wait > 0 ? `Emergency green in ${Math.ceil(wait)}s` : "Emergency transition";
             }
             if (signal.phase === "yellow" && signal.approach === road) return `YELLOW · ${remainingLabel()}`;
-            return "Calculating after priority";
+            return "Pending after priority";
         }
         if (signal.phase === "green" && signal.approach === road) {
             const remaining = remainingLabel();
@@ -64,6 +74,15 @@
         if (!Number.isFinite(wait)) return "Calculating";
         const remaining = Math.max(0, wait - elapsedSeconds());
         return remaining > 0 ? `RED · ${Math.ceil(remaining)}s to green` : "Transitioning";
+    }
+
+    function timingWaitLabel(road) {
+        if (!signal) return "--";
+        if (emergency?.active) return road === emergency.approach ? "Priority" : "After priority";
+        if (signal.phase === "green" && signal.approach === road) return "Now";
+        const wait = Number(signal.waiting_times?.[road]);
+        if (!Number.isFinite(wait)) return "Calculating";
+        return `${Math.ceil(Math.max(0, wait - elapsedSeconds()))}s`;
     }
 
     function render() {
@@ -105,6 +124,20 @@
         roads.forEach(road => {
             const key = road.toLowerCase();
             const label = waitLabel(road);
+            const color = signal.phase === "green" && signal.approach === road ? "GREEN"
+                : signal.phase === "yellow" && signal.approach === road ? "YELLOW" : "RED";
+            const colorNode = document.getElementById(`timing-${key}-color`);
+            if (colorNode) colorNode.textContent = color;
+            const lamp = document.getElementById(`timing-${key}-lamp`);
+            if (lamp) lamp.className = `timing-lamp ${color.toLowerCase()}`;
+            const greenNode = document.getElementById(`timing-${key}-green`);
+            if (greenNode) {
+                const isGreen = signal.phase === "green" && signal.approach === road;
+                greenNode.textContent = emergency?.active && isGreen ? "Until clear"
+                    : isGreen && remainingSeconds() != null ? `${Math.ceil(remainingSeconds())}s` : "--";
+            }
+            const waitNode = document.getElementById(`timing-${key}-wait`);
+            if (waitNode) waitNode.textContent = timingWaitLabel(road);
             [`overall-${key}-remaining`, `${key}-remaining`, `ss-${key}-wait`].forEach(id => {
                 const element = document.getElementById(id);
                 if (element) element.textContent = label;
@@ -118,6 +151,12 @@
                 if (element) element.textContent = allocationLabel;
             });
         });
+        const emergencySummary = document.getElementById("timing-emergency-summary");
+        if (emergencySummary) {
+            emergencySummary.textContent = emergency?.active
+                ? `${String(emergency.vehicle_type || "Emergency vehicle").toUpperCase()} priority: ${emergency.approach || "Unknown"} approach · ${Math.floor((Number(emergency.elapsed_seconds) || 0) + elapsedSeconds())}s elapsed`
+                : "Emergency priority is clear";
+        }
     }
 
     window.TrafficSignalClock = { sync, render, remainingSeconds, remainingLabel, waitLabel };

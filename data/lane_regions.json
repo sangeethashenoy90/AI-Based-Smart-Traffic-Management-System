@@ -1,9 +1,9 @@
 {
   "North": {
-    "count_line_y": 0.72,
+    "count_line_y": 0.50,
     "lanes": {}
   },
-  "South": { "count_line_y": 0.72, "lanes": {} },
-  "East": { "count_line_y": 0.72, "lanes": {} },
-  "West": { "count_line_y": 0.72, "lanes": {} }
+  "South": { "count_line_y": 0.45, "lanes": {} },
+  "East": { "count_line_y": 0.50, "lanes": {} },
+  "West": { "count_line_y": 0.60, "lanes": {} }
 }

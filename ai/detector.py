@@ -1,9 +1,11 @@
 from ultralytics import YOLO
 from threading import Lock
+from pathlib import Path
 
 # Load the pretrained YOLOv11 nano model
 # The selected YOLO11 weights are stored locally in the project root.
-model = YOLO("yolo11n.pt")
+MODEL_PATH = Path(__file__).resolve().parents[1] / "yolo11n.pt"
+model = YOLO(str(MODEL_PATH))
 _model_lock = Lock()
 
 # Vehicle classes available in the COCO dataset
@@ -13,7 +15,7 @@ VEHICLE_CLASSES = {"car", "bus", "truck", "motorcycle"}
 CONFIDENCE_THRESHOLD = 0.4
 
 
-def detect_vehicles(frame, imgsz=320):
+def detect_vehicles(frame, imgsz=640):
     """
     Detect vehicles in a single video frame.
 
@@ -31,6 +33,8 @@ def detect_vehicles(frame, imgsz=320):
         results = model(
             frame,
             imgsz=imgsz,
+            conf=CONFIDENCE_THRESHOLD,
+            iou=0.7,
             verbose=False
         )[0]
 
